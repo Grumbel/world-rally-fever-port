@@ -6,7 +6,12 @@
 #include <string.h>
 
 const Settings settings_default = {
-    .depth = 100, .wide = 1, .music = LOUDEST, .effects = LOUDEST, .slot = 1};
+    .depth = 100,
+    .wide = 1,
+    .music = LOUDEST,
+    .effects = LOUDEST,
+    .cheats = {[CHEAT_SPEED] = 100, [CHEAT_RIVALS] = 100},
+};
 
 static const struct {
     const char *name;
@@ -19,9 +24,27 @@ static const struct {
     {"fullscreen", offsetof(Settings, fullscreen), 0, 1},
     {"music", offsetof(Settings, music), 0, LOUDEST},
     {"effects", offsetof(Settings, effects), 0, LOUDEST},
-    {"slot", offsetof(Settings, slot), 1, SLOTS},
 };
 enum { ENTRIES = sizeof entries / sizeof *entries };
+
+bool settings_set(Settings *s, const char *name, int value)
+{
+    for (int i = 0; i < ENTRIES; i++)
+        if (!strcmp(name, entries[i].name)) {
+            if (value < entries[i].first || value > entries[i].last)
+                return false;
+            *(int *)((char *)s + entries[i].at) = value;
+            return true;
+        }
+    for (int i = 0; i < CHEATS; i++)
+        if (!strcmp(name, cheat_info[i].name)) {
+            if (value < cheat_info[i].first || value > cheat_info[i].last)
+                return false;
+            s->cheats[i] = value;
+            return true;
+        }
+    return false;
+}
 
 void settings_load(Settings *s, const char *path)
 {
@@ -30,10 +53,7 @@ void settings_load(Settings *s, const char *path)
     int value;
     while (file && fgets(line, sizeof line, file))
         if (sscanf(line, "%31s %d", name, &value) == 2)
-            for (int i = 0; i < ENTRIES; i++)
-                if (!strcmp(name, entries[i].name) && value >= entries[i].first &&
-                    value <= entries[i].last)
-                    *(int *)((char *)s + entries[i].at) = value;
+            settings_set(s, name, value);
     if (file)
         fclose(file);
 }
@@ -45,5 +65,7 @@ bool settings_save(const Settings *s, const char *path)
         return false;
     for (int i = 0; i < ENTRIES; i++)
         fprintf(file, "%s %d\n", entries[i].name, *(const int *)((const char *)s + entries[i].at));
+    for (int i = 0; i < CHEATS; i++)
+        fprintf(file, "%s %d\n", cheat_info[i].name, s->cheats[i]);
     return !fclose(file);
 }

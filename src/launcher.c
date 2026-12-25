@@ -9,7 +9,7 @@ enum {
     DRIVERS = 8,
     DRIVER_SIZE = 24,
     RECORD = DRIVERS * DRIVER_SIZE,
-    TRACK = RECORD + 7, // Inverted cup and stage
+    TRACK = RECORD + RECORD_TRACK,
     RESULT = RECORD + 11,
     SCORE = RECORD + 15,
     DEMO = RECORD + 19,
@@ -66,8 +66,11 @@ int launcher_run(Guest *g, const LauncherOptions *options)
         bool fade = l->part == FADE || l->part == FADE_TO_SPLIT;
         g->dos.drive = 2;
         g->dos.cwd[0][0] = 0;
-        if (!fade)
+        if (!fade) {
             memcpy(g->mem + STATE, state, sizeof l->state);
+            if (l->part != ROLLING)
+                cheats_record(g, g->mem + STATE + RECORD, l->part == BOINK || l->part == ROAD);
+        }
         if (g->trace) {
             fprintf(stderr, "state");
             for (unsigned i = RECORD; i < sizeof l->state; i++)
@@ -88,8 +91,13 @@ int launcher_run(Guest *g, const LauncherOptions *options)
             continue;
         }
         fade = l->part == FADE || l->part == FADE_TO_SPLIT; // A state may have been loaded.
-        if (!fade)
+        if (!fade) {
+            uint32_t track = get32(state + TRACK);
             memcpy(state, g->mem + STATE, sizeof l->state);
+            // The cup goes on after a race on a track from the cheats.
+            if (l->part == BOINK || l->part == ROAD)
+                put32(state + TRACK, track);
+        }
         uint32_t result = get32(state + RESULT);
         switch (l->part) {
         case ROAD:

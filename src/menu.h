@@ -7,7 +7,7 @@
 typedef enum {
     MENU_NOTHING,
     MENU_CLOSE,
-    MENU_SAVE,
+    MENU_SAVE, // The chosen state
     MENU_LOAD,
     MENU_CHANGED, // One of the settings
     MENU_CENTER,
@@ -15,26 +15,41 @@ typedef enum {
     MENU_QUIT,
 } MenuAction;
 
+/* States are numbered. F5 and F9 have one of their own. */
+enum { QUICK_SAVE = 0, LAST_SAVE = 99 };
+
+typedef enum { MENU_MAIN_PAGE, MENU_SAVE_PAGE, MENU_LOAD_PAGE, MENU_CHEAT_PAGE } MenuPage;
+
 /* The menu of the host, painted over the picture of the game */
 typedef struct {
     Settings *settings;
+    const char *saves; // Directory of the states
     bool open, headset;
+    MenuPage at;
     int item, stick[2];
-    bool sure; // The next press does what cannot be undone.
-    bool used; // The slot has a state.
-    Page page; // Of that state
-    char date[16], time[16];
+    bool sure;  // The next press does what cannot be undone.
+    int chosen; // Number of the state for MENU_SAVE and MENU_LOAD
+    struct {
+        int number;
+        SDL_Time time;
+    } states[LAST_SAVE + 1]; // The newest first
+    int count;
+    bool readable; // The state at the cursor has a picture.
+    Page page;
     char message[64];
     uint64_t message_end;
     SDL_Surface *surface;
     SDL_Renderer *renderer;
 } Menu;
 
-bool menu_init(Menu *m, Settings *settings);
+bool menu_init(Menu *m, Settings *settings, const char *saves);
 void menu_quit(Menu *m);
 void menu_open(Menu *m);
-/* Show the state in this file as that of the chosen slot. */
-void menu_look(Menu *m, const char *path);
+/* Look for states again. */
+void menu_refresh(Menu *m);
+void menu_path(const Menu *m, int number, char path[1200]);
+/* Such as "Save 3" */
+void menu_name(int number, char name[16]);
 /* For all events while the menu is open */
 MenuAction menu_event(Menu *m, const SDL_Event *event);
 void menu_message(Menu *m, const char *format, ...) SDL_PRINTF_VARARG_FUNC(2);

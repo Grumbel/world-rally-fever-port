@@ -5,8 +5,10 @@
 #include "input.h"
 #include "menu.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { BASE = 0x220 };
@@ -88,40 +90,106 @@ static MenuAction press(Menu *m, SDL_Scancode key)
     return menu_event(m, &e);
 }
 
+static void touch(const char *directory, int number, int seconds)
+{
+    char path[1200];
+    struct timespec times[2] = {{.tv_sec = seconds}, {.tv_sec = seconds}};
+    snprintf(path, sizeof path, "%s/state-%d.wrf", directory, number);
+    int fd = open(path, O_CREAT | O_WRONLY, 0600);
+    assert(fd >= 0 && !futimens(fd, times));
+    close(fd);
+}
+
 static void test_menu(void)
 {
     static Menu m;
     Settings s = settings_default, read = settings_default;
-    assert(menu_init(&m, &s));
+    char directory[] = "/tmp/wrf-unit-XXXXXX", path[1200];
+    assert(mkdtemp(directory));
+    assert(menu_init(&m, &s, directory));
     assert(!menu_paint(&m));
     menu_open(&m);
     assert(menu_paint(&m));
     press(&m, SDL_SCANCODE_DOWN);
-    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_SAVE);
-    m.used = true; // Replacing a state and quitting take a second press.
+    press(&m, SDL_SCANCODE_RETURN);
+    assert(m.at == MENU_SAVE_PAGE && !m.count);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_SAVE && m.chosen == 1);
+    press(&m, SDL_SCANCODE_ESCAPE);
+    assert(m.at == MENU_MAIN_PAGE);
+    press(&m, SDL_SCANCODE_DOWN); // Nothing to load
+    press(&m, SDL_SCANCODE_RETURN);
+    assert(m.at == MENU_LOAD_PAGE && menu_paint(&m));
+    press(&m, SDL_SCANCODE_DOWN);
     assert(press(&m, SDL_SCANCODE_RETURN) == MENU_NOTHING);
-    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_SAVE);
-    assert(press(&m, SDL_SCANCODE_LEFT) == MENU_CHANGED && s.slot == SLOTS);
+
+    // The newest comes first. Replacing one takes a second press.
+    touch(directory, 0, 3000);
+    touch(directory, 2, 1000);
+    touch(directory, 5, 2000);
+    menu_open(&m);
+    press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_RETURN);
+    assert(m.count == 3 && m.states[0].number == 0 && m.states[2].number == 2);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_SAVE && m.chosen == 6);
+    press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_DOWN);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_NOTHING && menu_paint(&m));
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_SAVE && m.chosen == 5);
+    // A gap when the highest number is in use
+    touch(directory, LAST_SAVE, 500);
+    menu_open(&m);
+    press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_RETURN);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_SAVE && m.chosen == 1);
+    for (int i = 0; i <= LAST_SAVE; i++) {
+        menu_path(&m, i, path);
+        unlink(path);
+    }
+
+    // Cheats: a switch, a number with limits, and all off
+    menu_open(&m);
+    for (int i = 0; i < 3; i++)
+        press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_RETURN);
+    assert(m.at == MENU_CHEAT_PAGE);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_CHANGED && s.cheats[CHEAT_CREDITS] == 1);
+    press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_LEFT);
+    assert(s.cheats[CHEAT_SPEED] == 100);
+    press(&m, SDL_SCANCODE_RIGHT);
+    assert(s.cheats[CHEAT_SPEED] == 110 && menu_paint(&m));
+    Settings cheating = s;
     press(&m, SDL_SCANCODE_UP);
+    press(&m, SDL_SCANCODE_UP);
+    press(&m, SDL_SCANCODE_UP);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_CHANGED);
+    assert(!memcmp(&s, &settings_default, sizeof s));
+
+    menu_open(&m);
     assert(press(&m, SDL_SCANCODE_RETURN) == MENU_CLOSE);
     press(&m, SDL_SCANCODE_UP);
     assert(press(&m, SDL_SCANCODE_RETURN) == MENU_NOTHING);
     assert(press(&m, SDL_SCANCODE_RETURN) == MENU_QUIT);
     menu_quit(&m);
 
-    char path[] = "/tmp/wrf-unit-XXXXXX";
-    int fd = mkstemp(path);
-    assert(fd >= 0);
-    s.depth = 150;
-    assert(settings_save(&s, path));
+    snprintf(path, sizeof path, "%s/settings.txt", directory);
+    cheating.depth = 150;
+    assert(settings_save(&cheating, path));
     settings_load(&read, path);
-    assert(read.slot == SLOTS && read.depth == 150 && read.wide == 1);
-    lseek(fd, 0, SEEK_END);
-    dprintf(fd, "slot 99\nnonsense\nmusic 3\n");
+    assert(!memcmp(&read, &cheating, sizeof read));
+    FILE *file = fopen(path, "a");
+    fprintf(file, "cheat-speed 900\nnonsense\nslot 3\nmusic 3\n");
+    fclose(file);
     settings_load(&read, path);
-    assert(read.slot == SLOTS && read.music == 3); // There is no slot 99.
-    close(fd);
+    assert(read.cheats[CHEAT_SPEED] == 110 && read.music == 3); // 900 is too fast.
+    for (int i = 0; i < CHEATS; i++) {
+        const CheatInfo *c = &cheat_info[i];
+        assert(settings_default.cheats[i] == c->normal);
+        assert(!c->values || (c->values[c->last] && c->step == 1 && !c->first));
+    }
     unlink(path);
+    assert(!rmdir(directory));
 }
 
 int main(void)

@@ -1,0 +1,27 @@
+# Start a game with the gamepad, drive straight on and hold the weapon key.
+1500 down pad-start
+1650 up pad-start
+2500 down pad-start
+2650 up pad-start
+3500 down pad-start
+3650 up pad-start
+4500 down pad-start
+4650 up pad-start
+5500 down pad-start
+5650 up pad-start
+6500 down pad-start
+6650 up pad-start
+7500 down pad-start
+7650 up pad-start
+8500 down pad-start
+8650 up pad-start
+9500 down pad-start
+9650 up pad-start
+10500 down pad-start
+10650 up pad-start
+11500 down pad-start
+11650 up pad-start
+12500 down pad-start
+12650 up pad-start
+19000 down Up
+26000 down Right_Shift

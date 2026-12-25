@@ -7,6 +7,7 @@ typedef enum {
     CONTINUE,
     SAVE,
     LOAD,
+    CHEAT,
     VIEW,
     DEPTH,
     WIDE,
@@ -19,17 +20,19 @@ typedef enum {
     ITEMS
 } Item;
 
-static const char *const labels[ITEMS] = {"Continue", "Save state",    "Load state", "Races",
-                                          "3D depth", "Widescreen",    "Fullscreen", "Music",
-                                          "Effects",  "Center screen", "Main menu",  "Quit"};
+static const char *const labels[ITEMS] = {
+    "Continue",   "Save",  "Load",    "Cheats",        "Races",     "3D depth", "Widescreen",
+    "Fullscreen", "Music", "Effects", "Center screen", "Main menu", "Quit"};
 static const char *const views[VIEWS] = {"original", "native", "side by side", "anaglyph"};
 
-enum { TOP = 36, STEP = 12, LEFT = 32, VALUE = 136, PREVIEW_X = 200, PREVIEW_Y = 92 };
+enum { TOP = 34, STEP = 11, ROWS = 13, LEFT = 32, VALUE = 136, CHEAT_VALUE = 168 };
+enum { PREVIEW_X = 200, PREVIEW_Y = 60 };
 enum { PREVIEW_WIDTH = 96, PREVIEW_HEIGHT = 60, LETTER = 8, MESSAGE_MS = 2500 };
 
-bool menu_init(Menu *m, Settings *settings)
+bool menu_init(Menu *m, Settings *settings, const char *saves)
 {
     m->settings = settings;
+    m->saves = saves;
     m->surface = SDL_CreateSurface(SCREEN_WIDTH, SCREEN_HEIGHT, SDL_PIXELFORMAT_RGBA32);
     m->renderer = m->surface ? SDL_CreateSoftwareRenderer(m->surface) : NULL;
     return m->renderer != NULL;
@@ -41,25 +44,108 @@ void menu_quit(Menu *m)
     SDL_DestroySurface(m->surface);
 }
 
+void menu_path(const Menu *m, int number, char path[1200])
+{
+    snprintf(path, 1200, "%s/state-%d.wrf", m->saves, number);
+}
+
+void menu_name(int number, char name[16])
+{
+    if (number == QUICK_SAVE)
+        snprintf(name, 16, "Quick");
+    else
+        snprintf(name, 16, "Save %d", number);
+}
+
+/* Rows above the states */
+static int first_state(const Menu *m)
+{
+    return m->at == MENU_SAVE_PAGE;
+}
+
+/* Index of the state at the cursor, or -1 */
+static int state_here(const Menu *m)
+{
+    int i = m->item - first_state(m);
+    bool list = m->at == MENU_SAVE_PAGE || m->at == MENU_LOAD_PAGE;
+    return list && i >= 0 && i < m->count ? i : -1;
+}
+
+/* Read the picture of the state at the cursor. */
+static void look(Menu *m)
+{
+    char path[1200];
+    int i = state_here(m);
+    m->readable = false;
+    if (i < 0)
+        return;
+    menu_path(m, m->states[i].number, path);
+    m->readable = state_page(path, &m->page);
+}
+
+static int rows(const Menu *m)
+{
+    switch (m->at) {
+    case MENU_CHEAT_PAGE:
+        return CHEATS + 1; // And one to turn all of them off
+    case MENU_SAVE_PAGE:
+    case MENU_LOAD_PAGE:
+        return first_state(m) + m->count;
+    default:
+        return ITEMS;
+    }
+}
+
+void menu_refresh(Menu *m)
+{
+    m->count = 0;
+    for (int n = 0; n <= LAST_SAVE; n++) {
+        SDL_PathInfo info;
+        char path[1200];
+        menu_path(m, n, path);
+        if (!SDL_GetPathInfo(path, &info))
+            continue;
+        int i = m->count++;
+        for (; i > 0 && m->states[i - 1].time < info.modify_time; i--)
+            m->states[i] = m->states[i - 1];
+        m->states[i].number = n;
+        m->states[i].time = info.modify_time;
+    }
+    m->item = SDL_clamp(m->item, 0, SDL_max(rows(m) - 1, 0));
+    m->sure = false;
+    look(m);
+}
+
+static void go(Menu *m, MenuPage page, int item)
+{
+    m->at = page;
+    m->item = item;
+    menu_refresh(m);
+}
+
 void menu_open(Menu *m)
 {
     m->open = true;
-    m->sure = false;
-    m->item = CONTINUE;
     m->message_end = 0;
     SDL_zeroa(m->stick);
+    go(m, MENU_MAIN_PAGE, CONTINUE);
 }
 
-void menu_look(Menu *m, const char *path)
+/* The number after the highest one, or a gap. Returns -1 if all are used. */
+static int free_number(const Menu *m)
 {
-    SDL_PathInfo info;
-    SDL_DateTime t;
-    m->used = SDL_GetPathInfo(path, &info) && state_page(path, &m->page);
-    m->sure = false;
-    if (!m->used || !SDL_TimeToDateTime(info.modify_time, &t, true))
-        SDL_zero(t);
-    snprintf(m->date, sizeof m->date, "%04d-%02d-%02d", t.year % 10000, t.month % 100, t.day % 100);
-    snprintf(m->time, sizeof m->time, "%02d:%02d", t.hour % 100, t.minute % 100);
+    bool used[LAST_SAVE + 2] = {false};
+    int last = QUICK_SAVE;
+    for (int i = 0; i < m->count; i++) {
+        used[m->states[i].number] = true;
+        last = SDL_max(last, m->states[i].number);
+    }
+    if (last < LAST_SAVE)
+        return last + 1;
+    for (int n = QUICK_SAVE + 1; n <= LAST_SAVE; n++)
+        if (!used[n])
+            return n;
+    return -1;
 }
 
 void menu_message(Menu *m, const char *format, ...)
@@ -73,26 +159,44 @@ void menu_message(Menu *m, const char *format, ...)
 
 static bool shown(const Menu *m, int item)
 {
-    return item != CENTER || m->headset;
+    return m->at != MENU_MAIN_PAGE || item != CENTER || m->headset;
 }
 
 static void move(Menu *m, int by)
 {
+    int count = rows(m);
+    if (!count)
+        return;
     do
-        m->item = (m->item + by + ITEMS) % ITEMS;
+        m->item = (m->item + by + count) % count;
     while (!shown(m, m->item));
     m->sure = false;
+    look(m);
+}
+
+static MenuAction change_cheat(Menu *m, int by)
+{
+    if (m->item >= CHEATS)
+        return MENU_NOTHING;
+    const CheatInfo *c = &cheat_info[m->item];
+    int *v = &m->settings->cheats[m->item];
+    *v += by * c->step;
+    if (c->values) // These start over.
+        *v = *v > c->last ? c->first : *v < c->first ? c->last : *v;
+    else
+        *v = SDL_clamp(*v, c->first, c->last);
+    return MENU_CHANGED;
 }
 
 static MenuAction change(Menu *m, int by)
 {
     Settings *s = m->settings;
     m->sure = false;
+    if (m->at == MENU_CHEAT_PAGE)
+        return change_cheat(m, by);
+    if (m->at != MENU_MAIN_PAGE)
+        return MENU_NOTHING;
     switch (m->item) {
-    case SAVE:
-    case LOAD:
-        s->slot = (s->slot - 1 + by + SLOTS) % SLOTS + 1;
-        break;
     case VIEW:
         s->view = (s->view + by + VIEWS) % VIEWS;
         break;
@@ -117,10 +221,42 @@ static MenuAction change(Menu *m, int by)
     return MENU_CHANGED;
 }
 
+static MenuAction choose_state(Menu *m)
+{
+    int i = state_here(m);
+    if (m->at == MENU_LOAD_PAGE) {
+        if (i < 0)
+            return MENU_NOTHING;
+        m->chosen = m->states[i].number;
+        return MENU_LOAD;
+    }
+    if (i < 0) {
+        m->chosen = free_number(m);
+        if (m->chosen >= 0)
+            return MENU_SAVE;
+        menu_message(m, "All %d saves are used", LAST_SAVE);
+        return MENU_NOTHING;
+    }
+    if (!m->sure) {
+        m->sure = true;
+        return MENU_NOTHING;
+    }
+    m->chosen = m->states[i].number;
+    return MENU_SAVE;
+}
+
 static MenuAction choose(Menu *m)
 {
-    bool ask = (m->item == SAVE && m->used) || m->item == MAIN || m->item == QUIT;
-    if (ask && !m->sure) {
+    if (m->at == MENU_SAVE_PAGE || m->at == MENU_LOAD_PAGE)
+        return choose_state(m);
+    if (m->at == MENU_CHEAT_PAGE) {
+        if (m->item < CHEATS)
+            return cheat_info[m->item].values ? change(m, 1) : MENU_NOTHING;
+        for (int i = 0; i < CHEATS; i++)
+            m->settings->cheats[i] = cheat_info[i].normal;
+        return MENU_CHANGED;
+    }
+    if ((m->item == MAIN || m->item == QUIT) && !m->sure) {
         m->sure = true;
         return MENU_NOTHING;
     }
@@ -128,11 +264,13 @@ static MenuAction choose(Menu *m)
     case CONTINUE:
         return MENU_CLOSE;
     case SAVE:
-        return MENU_SAVE;
+        go(m, MENU_SAVE_PAGE, 0);
+        return MENU_NOTHING;
     case LOAD:
-        if (m->used)
-            return MENU_LOAD;
-        menu_message(m, "Slot %d is empty", m->settings->slot);
+        go(m, MENU_LOAD_PAGE, 0);
+        return MENU_NOTHING;
+    case CHEAT:
+        go(m, MENU_CHEAT_PAGE, 0);
         return MENU_NOTHING;
     case CENTER:
         return MENU_CENTER;
@@ -147,6 +285,17 @@ static MenuAction choose(Menu *m)
     default:
         return MENU_NOTHING;
     }
+}
+
+/* From a submenu to the item that leads there */
+static MenuAction leave(Menu *m)
+{
+    static const Item items[] = {
+        [MENU_SAVE_PAGE] = SAVE, [MENU_LOAD_PAGE] = LOAD, [MENU_CHEAT_PAGE] = CHEAT};
+    if (m->at == MENU_MAIN_PAGE)
+        return MENU_CLOSE;
+    go(m, MENU_MAIN_PAGE, items[m->at]);
+    return MENU_NOTHING;
 }
 
 static MenuAction stick(Menu *m, int axis, int value)
@@ -214,7 +363,7 @@ MenuAction menu_event(Menu *m, const SDL_Event *e)
     case SDL_SCANCODE_SPACE:
         return choose(m);
     case SDL_SCANCODE_ESCAPE:
-        return MENU_CLOSE;
+        return leave(m);
     }
     return MENU_NOTHING;
 }
@@ -233,14 +382,17 @@ static void box(Menu *m, SDL_FRect r, uint32_t color, int alpha)
     SDL_RenderFillRect(m->renderer, &r);
 }
 
-static void value(const Menu *m, int item, char out[32])
+static void setting(const Menu *m, int item, char out[32])
 {
     const Settings *s = m->settings;
+    int cheats = 0;
     *out = 0;
     switch (item) {
-    case SAVE:
-    case LOAD:
-        snprintf(out, 32, "Slot %d", s->slot);
+    case CHEAT:
+        for (int i = 0; i < CHEATS; i++)
+            cheats += s->cheats[i] != cheat_info[i].normal;
+        if (cheats)
+            snprintf(out, 32, "%d on", cheats);
         break;
     case VIEW:
         snprintf(out, 32, "%s", views[s->view]);
@@ -259,17 +411,54 @@ static void value(const Menu *m, int item, char out[32])
     }
 }
 
+static SDL_DateTime state_time(const Menu *m, int i)
+{
+    SDL_DateTime t;
+    if (!SDL_TimeToDateTime(m->states[i].time, &t, true))
+        SDL_zero(t);
+    return t;
+}
+
+/* The text of a row and, with arrows if it can change, its value */
+static void row(const Menu *m, int item, char label[32], char out[32])
+{
+    *out = 0;
+    if (m->at == MENU_MAIN_PAGE) {
+        snprintf(label, 32, "%s", labels[item]);
+        setting(m, item, out);
+    } else if (m->at == MENU_CHEAT_PAGE) {
+        if (item == CHEATS) {
+            snprintf(label, 32, "All off");
+            return;
+        }
+        const CheatInfo *c = &cheat_info[item];
+        int v = m->settings->cheats[item];
+        snprintf(label, 32, "%s", c->label);
+        if (c->values)
+            snprintf(out, 32, "%s", c->values[v]);
+        else
+            snprintf(out, 32, "%d%%", v);
+    } else if (item < first_state(m))
+        snprintf(label, 32, "New save");
+    else {
+        char name[16];
+        SDL_DateTime t = state_time(m, item - first_state(m));
+        menu_name(m->states[item - first_state(m)].number, name);
+        snprintf(label, 32, "%-7s %02d-%02d %02d:%02d", name, t.month % 100, t.day % 100,
+                 t.hour % 100, t.minute % 100);
+    }
+}
+
 static void paint_preview(Menu *m)
 {
     box(m, (SDL_FRect){PREVIEW_X - 1, PREVIEW_Y - 1, PREVIEW_WIDTH + 2, PREVIEW_HEIGHT + 2},
         0xa0a0a0, 255);
     box(m, (SDL_FRect){PREVIEW_X, PREVIEW_Y, PREVIEW_WIDTH, PREVIEW_HEIGHT}, 0, 255);
-    if (!m->used) {
-        text(m, PREVIEW_X + (PREVIEW_WIDTH - 5 * LETTER) / 2, PREVIEW_Y + 26, 0x808080, "empty");
+    if (!m->readable) { // Of another version, or damaged
+        text(m, PREVIEW_X + (PREVIEW_WIDTH - 10 * LETTER) / 2, PREVIEW_Y + 26, 0x808080,
+             "unreadable");
         return;
     }
-    text(m, PREVIEW_X + 8, PREVIEW_Y + PREVIEW_HEIGHT + 5, 0xc0c0c0, m->date);
-    text(m, PREVIEW_X + 28, PREVIEW_Y + PREVIEW_HEIGHT + 15, 0xc0c0c0, m->time);
     SDL_FlushRenderer(m->renderer);
     // Averages of the pixels that each one covers
     for (int y = 0; y < PREVIEW_HEIGHT; y++)
@@ -298,24 +487,30 @@ const void *menu_paint(Menu *m)
     SDL_RenderClear(m->renderer);
     if (m->open) {
         box(m, (SDL_FRect){16, 10, 288, 180}, 0x101030, 216);
-        text(m, (SCREEN_WIDTH - 17 * LETTER) / 2, 18, 0xffb020, "World Rally Fever");
-        for (int i = 0, y = TOP; i < ITEMS; i++) {
+        static const char *const titles[] = {"World Rally Fever", "Save", "Load", "Cheats"};
+        const char *title = titles[m->at];
+        text(m, (SCREEN_WIDTH - (int)SDL_strlen(title) * LETTER) / 2, 18, 0xffb020, title);
+        int count = rows(m), first = SDL_clamp(m->item - ROWS / 2, 0, SDL_max(count - ROWS, 0));
+        if (!count)
+            text(m, LEFT, TOP, 0x9090b0, "No saves yet");
+        for (int i = first, y = TOP; i < count && y < TOP + ROWS * STEP; i++) {
             if (!shown(m, i))
                 continue;
             bool chosen = i == m->item;
             uint32_t color = chosen ? 0xffffff : 0x9090b0;
-            char v[32], line[40];
-            value(m, i, v);
+            char label[32], v[32], line[40];
+            row(m, i, label, v);
             if (chosen)
                 text(m, LEFT - 12, y, 0xff6010, ">");
             text(m, LEFT, y, color,
-                 chosen && m->sure ? i == SAVE ? "Replace it?" : "Really?" : labels[i]);
-            snprintf(line, sizeof line, chosen ? "<%s>" : " %s", v);
+                 chosen && m->sure ? m->at == MENU_SAVE_PAGE ? "Replace it?" : "Really?" : label);
+            bool arrows = chosen && !(m->at == MENU_MAIN_PAGE && i == CHEAT);
+            snprintf(line, sizeof line, arrows ? "<%s>" : " %s", v);
             if (*v)
-                text(m, VALUE - LETTER, y, color, line);
+                text(m, (m->at == MENU_CHEAT_PAGE ? CHEAT_VALUE : VALUE) - LETTER, y, color, line);
             y += STEP;
         }
-        if (m->item == SAVE || m->item == LOAD)
+        if (state_here(m) >= 0)
             paint_preview(m);
     }
     if (message) {

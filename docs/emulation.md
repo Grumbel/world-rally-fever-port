@@ -63,6 +63,32 @@ original run, which `tests/play.sh` checks.
 The menu pauses the guest at the end of a frame, after four more frames. A
 view that needs the capture has a scene by then.
 
+## Cheats
+
+`cheats.c` watches a few places in `ROAD.EXE`. It changes registers there, or
+continues at another place, and leaves the code alone. So a saved state does
+not depend on the cheats. Addresses are those as linked.
+
+The eight cars are at `5f698` with 148h bytes each: speed (+2C), top speed
+(+34, with the ground +3C), flags (+CC, bit 1 is the player, bit 23 a crash),
+laps (+A2), distance from the middle of the road (+44), place at the finish (+E4), weapon (+114) and the time left of
+turbo, swapped controls and shield (+118, +11A, +11C).
+
+- `600d8` moves the cars. The host sets shield and weapon before that.
+- `606b7`, `606be`, `606e5`, `606f5`: top speed and acceleration
+- `5d02d` compares two cars. The host puts them far apart.
+- `5c3ea`, `5ca34`: the player touches an object of type DI. Types 6 and 8
+  are not in the way. Beside a road without ground the host keeps the car on
+  it, since the barriers do not.
+- `61bbc` gives a car its place.
+
+The rivals adapt their speed to the distance from the player (`6c59a`). Their
+cheat acts on the result.
+
+Credits and the track are in the record between the programs, as inverted
+numbers. The host changes what a program gets, and puts the track of the cup
+back after the race.
+
 ## Faults of the original
 
 - `BOINK` and `SPLIT` install their timer handler four bytes early, at a

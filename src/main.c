@@ -37,11 +37,16 @@ typedef struct {
     int width, height;
     bool es, headless;
     Settings settings;
+    struct {
+        const char *name;
+        int value;
+    } given[32]; // Settings from the command line
+    int given_count;
     char settings_path[1100];
     bool changed; // The settings differ from the file.
     Menu menu;
     Request request;
-    int request_slot; // Zero for a state from the command line
+    int request_state; // Its number, or -1 for one from the command line
     Snapshot save, load;
     bool in_vr;
     Vr *vr;
@@ -58,17 +63,12 @@ static float depth(const Host *h)
     return parallax * h->settings.depth / 100;
 }
 
-static void state_path(const Host *h, char path[1200])
-{
-    snprintf(path, 1200, "%s/state-%d.wrf", h->guest.dos.saves, h->settings.slot);
-}
-
-static bool ask(Host *h, Request request, int slot, const char *path)
+static bool ask(Host *h, Request request, int state, const char *path)
 {
     if (h->request || !guest_request(&h->guest, request, path))
         return false;
     h->request = request;
-    h->request_slot = slot;
+    h->request_state = state;
     return true;
 }
 
@@ -76,7 +76,7 @@ static bool ask(Host *h, Request request, int slot, const char *path)
 static void reply(Host *h)
 {
     bool ok;
-    char text[256], path[1200];
+    char text[256], name[16];
     if (!guest_reply(&h->guest, &ok, text))
         return;
     const char *verb = h->request == SAVE_STATE ? "save" : "load";
@@ -87,13 +87,12 @@ static void reply(Host *h)
             guest_quit(&h->guest);
         } else
             menu_message(&h->menu, "Cannot %s: %.40s", verb, text);
-    } else if (!h->headless && h->request != RESTART && h->request_slot)
-        menu_message(&h->menu, "Slot %d %s", h->request_slot,
-                     h->request == SAVE_STATE ? "saved" : "loaded");
-    if (!h->headless) {
-        state_path(h, path);
-        menu_look(&h->menu, path);
+    } else if (!h->headless && h->request != RESTART && h->request_state >= 0) {
+        menu_name(h->request_state, name);
+        menu_message(&h->menu, "%s %s", name, h->request == SAVE_STATE ? "written" : "loaded");
     }
+    if (h->menu.open)
+        menu_refresh(&h->menu);
     h->request = NO_REQUEST;
 }
 
@@ -108,7 +107,7 @@ static void frame(Guest *g, void *user)
     }
     for (SDL_Event e; replay_poll(&h->replay, ms, &e);)
         input_event(&h->input, &e);
-    if (h->save.path && ms >= h->save.ms && ask(h, SAVE_STATE, 0, h->save.path))
+    if (h->save.path && ms >= h->save.ms && ask(h, SAVE_STATE, -1, h->save.path))
         h->save.path = NULL;
     if (h->headless)
         reply(h);
@@ -172,6 +171,7 @@ static void apply(Host *h)
         SDL_SetWindowFullscreen(h->window, s->fullscreen);
     // The menu can turn a view on while the game stands still.
     capture_enable(h->guest.capture, h->vr || s->view || h->menu.open);
+    cheats_set(&h->guest, s->cheats);
     sound_gain(&h->guest.sound, (float)s->music / LOUDEST, (float)s->effects / LOUDEST);
 }
 
@@ -185,12 +185,9 @@ static void save_settings(Host *h)
 
 static void show_menu(Host *h, bool open)
 {
-    char path[1200];
-    state_path(h, path);
     if (open) {
         input_release(&h->input);
         menu_open(&h->menu);
-        menu_look(&h->menu, path);
     } else {
         h->menu.open = false;
         save_settings(h);
@@ -202,13 +199,11 @@ static void show_menu(Host *h, bool open)
 static void act(Host *h, MenuAction action)
 {
     char path[1200];
-    state_path(h, path);
     switch (action) {
     case MENU_NOTHING:
         return;
     case MENU_CHANGED:
         h->changed = true;
-        menu_look(&h->menu, path);
         apply(h);
         return;
     case MENU_CENTER:
@@ -217,11 +212,12 @@ static void act(Host *h, MenuAction action)
         break;
     case MENU_SAVE:
     case MENU_LOAD:
-        if (!ask(h, action == MENU_SAVE ? SAVE_STATE : LOAD_STATE, h->settings.slot, path))
+        menu_path(&h->menu, h->menu.chosen, path);
+        if (!ask(h, action == MENU_SAVE ? SAVE_STATE : LOAD_STATE, h->menu.chosen, path))
             return;
         break;
     case MENU_MAIN:
-        if (!ask(h, RESTART, 0, NULL))
+        if (!ask(h, RESTART, -1, NULL))
             return;
         break;
     case MENU_QUIT:
@@ -265,17 +261,20 @@ static bool host_event(Host *h, const SDL_Event *e)
             show_menu(h, !h->menu.open);
         return true;
     case SDL_SCANCODE_F5:
-        if (!e->key.repeat)
+        if (!e->key.repeat) {
+            h->menu.chosen = QUICK_SAVE;
             act(h, MENU_SAVE);
+        }
         return true;
     case SDL_SCANCODE_F9:
-        state_path(h, path);
         if (e->key.repeat)
             return true;
+        h->menu.chosen = QUICK_SAVE;
+        menu_path(&h->menu, QUICK_SAVE, path);
         if (SDL_GetPathInfo(path, NULL))
             act(h, MENU_LOAD);
         else
-            menu_message(&h->menu, "Slot %d is empty", h->settings.slot);
+            menu_message(&h->menu, "No quick save yet, F5 makes one");
         return true;
     case SDL_SCANCODE_F11:
         if (!h->vr)
@@ -454,10 +453,16 @@ static int run(Host *h, const char *root, const char *saves, const Settings *giv
         h->settings.depth = given->depth;
     if (given->wide >= 0)
         h->settings.wide = given->wide;
+    for (int i = 0; i < h->given_count; i++)
+        if (!settings_set(&h->settings, h->given[i].name, h->given[i].value)) {
+            fprintf(stderr, "No setting %s=%d\n", h->given[i].name, h->given[i].value);
+            return 2;
+        }
+    cheats_set(g, h->settings.cheats);
     if (h->headless) // Nobody would read the event of a signal.
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (!SDL_Init(h->headless ? SDL_INIT_AUDIO : SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
-        (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings)))) {
+        (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings, g->dos.saves)))) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
@@ -503,7 +508,7 @@ static int run(Host *h, const char *root, const char *saves, const Settings *giv
     if (!h->headless)
         apply(h);
     if (h->load.path)
-        ask(h, LOAD_STATE, 0, h->load.path);
+        ask(h, LOAD_STATE, -1, h->load.path);
 
     SDL_Thread *thread = SDL_CreateThread(guest_thread, "guest", h);
     if (!thread) {
@@ -545,6 +550,7 @@ int main(int argc, char **argv)
         "  --virtual-clock     Run as fast as possible, always with the same result\n"
         "  --save-state MS FILE\n"
         "                      Save a state at this time\n"
+        "  --set NAME=NUMBER   Change a setting, with the names of settings.txt\n"
         "  --replay FILE       Read input from a file\n"
         "  --snapshot MS PNG   Save the original picture. The last one exits.\n"
         "  --screenshot PNG    Save the window on exit\n";
@@ -598,6 +604,14 @@ int main(int argc, char **argv)
             h.save.path = argv[++i];
             if (*end)
                 goto invalid;
+        } else if (!strcmp(arg, "--set") && i + 1 < argc) {
+            char *value = strchr(argv[++i], '=');
+            int n = h.given_count;
+            if (!value || n == SDL_arraysize(h.given) ||
+                sscanf(value + 1, "%d%c", &h.given[n].value, &extra) != 1)
+                goto invalid;
+            *value = 0;
+            h.given[h.given_count++].name = argv[i];
         } else if (!strcmp(arg, "--saves") && i + 1 < argc)
             saves = argv[++i];
         else if (!strcmp(arg, "--replay") && i + 1 < argc) {

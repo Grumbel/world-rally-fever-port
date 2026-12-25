@@ -2,6 +2,7 @@
 #pragma once
 #include "capture.h"
 #include "cd.h"
+#include "cheats.h"
 #include "dos.h"
 #include "regs.h"
 #include "screen.h"
@@ -97,6 +98,10 @@ typedef struct Guest {
     char machine_end;
 
     bool done, failed, restart;
+    uint32_t cars;    // Of a race with cheats, or zero
+    bool crashed;     // The player, in the last frame
+    unsigned unarmed; // Frames since the player had a weapon
+    SDL_AtomicInt cheats[CHEATS];
     int result;
     SDL_AtomicInt racing;
 

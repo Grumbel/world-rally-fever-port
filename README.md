@@ -27,7 +27,7 @@ nix run . -- "/path/to/World Rally Fever"
 - `--menu` skips the logos and the intro. Esc skips the intro, but not the
   first two logos. In the main menu it quits.
 - F1 pauses the game and opens a menu with [saved states](#saved-states),
-  the picture and the volume. On a gamepad it is the guide button or a press
+  [cheats](#cheats), the picture and the volume. On a gamepad it is the guide button or a press
   on the right stick.
 - Press Alt+Enter to toggle fullscreen.
 - `--gles2` uses OpenGL ES 2.0 instead of OpenGL 3.3.
@@ -45,16 +45,38 @@ choice in **Setup** stays.
 ## Saved states
 
 A state keeps the whole game at any moment, also in the middle of a race.
-There are eight slots. Choose one in the menu (F1), which shows its picture.
-F5 saves to that slot at once and replaces what is there, F9 loads it.
+In the menu (F1), **Save** makes a new one or replaces one from the list,
+and **Load** goes back to one. The newest comes first, and each shows its
+picture. F5 saves at once and F9 loads that. This quick save has its own place
+and leaves the others alone.
 
-States are `state-1.wrf` to `state-8.wrf` in the directory for changes, with
-3 to 4 MB each. `--load-state FILE` starts with one. High scores and the
+States are `state-1.wrf` to `state-99.wrf` in the directory for changes, with
+3 to 4 MB each, and `state-0.wrf` is the quick save. `--load-state FILE` starts with one. High scores and the
 choices in **Setup** are files of the game and stay as they are. A later
 version of the host may refuse old states.
 
 The menu keeps its settings in `settings.txt` there. Options on the command
 line go first.
+
+## Cheats
+
+**Cheats** in the menu (F1) makes the game easier. All are off at first, can
+change during a race and stay for the next start.
+
+| Cheat | Effect |
+| --- | --- |
+| Endless credits | Nine credits before each part of the game, so you can always continue |
+| Always win | The first place, whenever you reach the finish |
+| Your speed | Up to 200%, also for the acceleration |
+| Rivals' speed | Down to 50% |
+| Ignore cars | You and the others drive through each other |
+| Ignore obstacles | You drive through walls, plants, gates and barrels, but not over a cliff. Power-ups still work. |
+| Short crashes | You go on at once, with half of the speed |
+| Always shielded | The shield of the game without the flashing. Weapons, crates and signs that swap left and right do nothing. |
+| Endless weapon | A new one of this kind half a second after each use |
+| Next track | One of the 16 tracks for practice, from the next race on. The cup counts it as its own track. |
+
+Scores from races with cheats enter the high scores like others.
 
 ## 3D
 
@@ -102,6 +124,7 @@ unchanged. These options help with tests:
   ignores a connected gamepad, which would end a `--demo`.
 - `--demo 32` shows a race: cup 0 to 3 and stage 0 to 3.
 - `--save-state MS FILE` saves a state, `--load-state FILE` continues it.
+- `--set cheat-speed=150` changes a setting, with the names of `settings.txt`.
 - `--run CREDITS/CREDITS.EXE` runs a single program.
 - `WRF_TRACE=1` prints programs, files and music.
 

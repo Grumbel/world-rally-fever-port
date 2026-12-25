@@ -393,17 +393,23 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
     }
     if (g->capture)
         capture_block(g->capture, g, pc);
-    if (g->now < g->next_event)
-        return;
-    events(g);
-    if (SDL_GetAtomicInt(&g->request) && !g->done) {
-        // The capture keeps a part of the picture for itself meanwhile.
-        g->serve = !g->capture || !capture_busy(g->capture);
-        if (!g->serve)
-            g->next_event = SDL_min(g->next_event, g->now + 1000);
+    if (g->now >= g->next_event) {
+        events(g);
+        if (SDL_GetAtomicInt(&g->request) && !g->done) {
+            // The capture keeps a part of the picture for itself meanwhile.
+            g->serve = !g->capture || !capture_busy(g->capture);
+            if (!g->serve)
+                g->next_event = SDL_min(g->next_event, g->now + 1000);
+        }
+        if (g->vector >= 0 || g->serve) {
+            g->resume = pc; // The guest has yet to run this block.
+            uc_emu_stop(cpu);
+            return;
+        }
     }
-    if (g->vector >= 0 || g->serve) {
-        g->resume = pc; // The guest has yet to run this block.
+    // Last, since a cheat must not act twice on the same block.
+    if (g->cars && pc >= CHEATS_BEGIN && pc < CHEATS_END && cheats_block(g, pc)) {
+        g->moved = true;
         uc_emu_stop(cpu);
     }
 }
@@ -510,6 +516,7 @@ static uc_err serve(Guest *g)
         if (g->capture)
             capture_program(g->capture, g);
         g->scaler = scaler_find(g);
+        g->cars = cheats_find(g);
         g->paused_frames = 0;
         g->wall_start = SDL_GetTicksNS();
         g->guest_start = g->now;
@@ -575,6 +582,7 @@ int guest_run(Guest *g, const char *path)
     if (g->capture)
         capture_program(g->capture, g);
     g->scaler = scaler_find(g);
+    g->cars = cheats_find(g);
     g->moved = g->serve = false;
     uc_err e = start_cpu(g, &p);
     g->resume = p.flat ? p.eip : p.cs * 16 + p.eip;
