@@ -59,10 +59,12 @@ typedef struct Guest {
     uint64_t now, next_event, next_frame;
     uint32_t speed; // Nanoseconds per 256 bytes of code
     bool virtual_clock;
-    uint64_t wall_start, guest_start, busy_since;
+    uint64_t wall_start, guest_start;
 
     bool flat;
     uint32_t resume, last_block;
+    uint32_t scaler; // Code that the host replaces, or zero
+    bool moved;      // The host did, and execution continues at resume.
     unsigned status_reads;
     uint8_t mode, scan, masks[2], ports[1024];
     uint8_t dac[768];

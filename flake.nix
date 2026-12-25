@@ -32,7 +32,10 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           unicorn = pkgs.unicorn.overrideAttrs (old: {
-            patches = (old.patches or [ ]) ++ [ ./nix/unicorn-x86-interrupt.patch ];
+            patches = (old.patches or [ ]) ++ [
+              ./nix/unicorn-x86-interrupt.patch
+              ./nix/unicorn-fast-writes.patch
+            ];
             # Unicorn’s memory test opens an ARM64 engine.
             cmakeFlags = old.cmakeFlags ++ [ "-DUNICORN_ARCH=x86;aarch64" ];
           });

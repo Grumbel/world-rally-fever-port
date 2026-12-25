@@ -1,0 +1,88 @@
+Unicorn sends every write to executable memory through a slow path, even in
+pages without code. Give such pages fast writes again, and make writes next
+to code cheaper. tb_gen_code() brings the check back for new code.
+
+--- a/qemu/aarch64.h
++++ b/qemu/aarch64.h
+@@ -1270,6 +1270,7 @@
+ #define tb_invalidate_phys_page_range tb_invalidate_phys_page_range_aarch64
+ #define tb_invalidate_phys_range tb_invalidate_phys_range_aarch64
+ #define tb_invalidate_phys_page_fast tb_invalidate_phys_page_fast_aarch64
++#define tb_page_has_code tb_page_has_code_aarch64
+ #define tb_check_watchpoint tb_check_watchpoint_aarch64
+ #define cpu_io_recompile cpu_io_recompile_aarch64
+ #define tb_flush_jmp_cache tb_flush_jmp_cache_aarch64
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1209,7 +1209,7 @@
+     // - or doing snapshot
+     // , then never clean the tlb
+     if (!(!mr || (tlbe->addr_write != -1 && mr->priority < cpu->uc->snapshot_level)) &&
+-            !(tlbe->addr_code != -1) &&
++            !tb_page_has_code(cpu->uc, ram_addr) &&
+             !uc_mem_hook_installed(cpu->uc, tlbe->paddr | (mem_vaddr & ~TARGET_PAGE_MASK))) {
+         tlb_set_dirty(cpu, mem_vaddr);
+     }
+@@ -2190,6 +2190,26 @@
+         tlb_addr = tlb_addr_write(entry) & ~TLB_INVALID_MASK;
+     }
+ 
++#if defined(TARGET_X86_64)
++    /* A write next to code, without hooks or snapshots: the entry says that
++       the page is writable RAM. The bitmap of code has words of 64 bytes. */
++    if ((tlb_addr & ~TARGET_PAGE_MASK) == TLB_NOTDIRTY && !uc->snapshot_level &&
++        (addr & 63) + size <= 64 &&
++        !uc_mem_hook_installed(uc, entry->paddr | (addr & ~TARGET_PAGE_MASK))) {
++        ram_addr_t ram_addr = addr + env_tlb(env)->d[mmu_idx].iotlb[index].addr;
++        if (tb_page_has_code(uc, ram_addr)) {
++            struct page_collection *pages
++                = page_collection_lock(uc, ram_addr, ram_addr + size);
++            tb_invalidate_phys_page_fast(uc, pages, ram_addr, size, retaddr);
++            page_collection_unlock(pages);
++        } else {
++            tlb_set_dirty(env_cpu(env), addr);
++        }
++        store_memop((void *)((uintptr_t)addr + entry->addend), val, op);
++        return;
++    }
++#endif
++
+     // Load the latest memory mapping.
+     paddr = entry->paddr | (addr & ~TARGET_PAGE_MASK);
+     mr = uc->memory_mapping(uc, paddr);
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -2010,6 +2010,13 @@
+     page_collection_unlock(pages);
+ }
+ 
++/* Unicorn: pages without translated code need no slow writes. */
++bool tb_page_has_code(struct uc_struct *uc, tb_page_addr_t at)
++{
++    PageDesc *p = page_find(uc, at >> TARGET_PAGE_BITS);
++    return p && p->first_tb;
++}
++
+ /* len must be <= 8 and start must be a multiple of len.
+  * Called via softmmu_template.h when code areas are written to with
+  * iothread mutex not held.
+--- a/qemu/accel/tcg/translate-all.h
++++ b/qemu/accel/tcg/translate-all.h
+@@ -26,6 +26,7 @@
+ struct page_collection *page_collection_lock(struct uc_struct *uc, tb_page_addr_t start,
+                                              tb_page_addr_t end);
+ void page_collection_unlock(struct page_collection *set);
++bool tb_page_has_code(struct uc_struct *uc, tb_page_addr_t at);
+ void tb_invalidate_phys_page_fast(struct uc_struct *uc, struct page_collection *pages,
+                                   tb_page_addr_t start, int len,
+                                   uintptr_t retaddr);
+--- a/qemu/x86_64.h
++++ b/qemu/x86_64.h
+@@ -1270,6 +1270,7 @@
+ #define tb_invalidate_phys_page_range tb_invalidate_phys_page_range_x86_64
+ #define tb_invalidate_phys_range tb_invalidate_phys_range_x86_64
+ #define tb_invalidate_phys_page_fast tb_invalidate_phys_page_fast_x86_64
++#define tb_page_has_code tb_page_has_code_x86_64
+ #define tb_check_watchpoint tb_check_watchpoint_x86_64
+ #define cpu_io_recompile cpu_io_recompile_x86_64
+ #define tb_flush_jmp_cache tb_flush_jmp_cache_x86_64

@@ -29,8 +29,19 @@ address and `src/dpmi.c` answers int 31h. `FADE.EXE` runs in real mode.
 
 The guest has its own clock, which advances with the size of the code it
 runs and jumps ahead when a program waits. Once per frame it waits for
-the wall clock. If the host is too slow, the guest gets a slower CPU and
-the game skips frames, as on an old PC.
+the wall clock. If the host stays behind, the guest gets a slower CPU and
+the game skips frames, as on an old PC. It catches up with a few slow frames.
+
+A race should take less than a frame of 14 ms on the host. Three things
+matter for that:
+
+- `nix/unicorn-fast-writes.patch`: Unicorn checks every write to
+  executable memory for changes to code. The patch limits this to pages
+  that have code.
+- No memory hook may cover the RAM, or each write takes the slow path again.
+- `scaler.c` replaces `58048` and `57273`, which write a new program for
+  each picture of a car or effect. Translating those took longer than the
+  rest of the game. The pixels are the same as those of the game.
 
 ## Faults of the original
 

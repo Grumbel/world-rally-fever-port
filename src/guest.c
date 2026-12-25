@@ -2,6 +2,7 @@
 #include "guest.h"
 #include "bytes.h"
 #include "exe.h"
+#include "scaler.h"
 #include <stdlib.h>
 
 /* 25.175 MHz with 800 by 449 pixels, 70.09 frames per second. The vertical
@@ -13,7 +14,10 @@ static const uint32_t pit_hz = 1193182;
 /* 256 bytes take 512 ns, about 140 million instructions per second. */
 enum { SPEED = 512, SLOWEST = 8192, CALL_NS = 5000 };
 
-static uint64_t pit_ns(uint32_t count) { return count * SDL_NS_PER_SECOND / pit_hz; }
+static uint64_t pit_ns(uint32_t count)
+{
+    return count * SDL_NS_PER_SECOND / pit_hz;
+}
 
 uint8_t *guest_pointer(Guest *g, const Regs *r, uint16_t segment, uint32_t offset, uint32_t size)
 {
@@ -29,7 +33,10 @@ void guest_key(Guest *g, uint8_t scan)
     SDL_UnlockMutex(g->lock);
 }
 
-void guest_quit(Guest *g) { SDL_SetAtomicInt(&g->quit, 1); }
+void guest_quit(Guest *g)
+{
+    SDL_SetAtomicInt(&g->quit, 1);
+}
 
 void guest_stop(Guest *g, int result)
 {
@@ -93,8 +100,7 @@ static void interrupt(uc_engine *cpu, uint32_t num, void *user)
     uint32_t eip;
     int ids[] = {UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX,    UC_X86_REG_EDX, UC_X86_REG_ESI,
                  UC_X86_REG_EDI, UC_X86_REG_ES,  UC_X86_REG_EFLAGS, UC_X86_REG_DS,  UC_X86_REG_EIP};
-    void *values[] = {&r.eax, &r.ebx, &r.ecx,   &r.edx, &r.esi,
-                      &r.edi, &r.es,  &r.flags, &r.ds,  &eip};
+    void *values[] = {&r.eax, &r.ebx, &r.ecx, &r.edx, &r.esi, &r.edi, &r.es, &r.flags, &r.ds, &eip};
     uc_reg_read_batch(cpu, ids, values, 10);
     // Loops around calls measure the speed of the machine.
     g->now += CALL_NS;
@@ -247,25 +253,24 @@ static void out_port(uc_engine *cpu, uint32_t port, int size, uint32_t value, vo
         out_byte(user, port + i, value >> 8 * i);
 }
 
-/* Wait for the wall clock once per frame. A host that is too slow makes the
-   guest slower too, up to a point where time itself falls behind. */
+/* Wait for the wall clock once per frame. A few slow frames are caught up
+   with. A host that stays behind makes the guest slower too, up to a point
+   where time itself falls behind. */
 static void pace(Guest *g)
 {
     if (g->virtual_clock)
         return;
-    uint64_t wall = SDL_GetTicksNS(), busy = wall - g->busy_since;
-    uint64_t due = g->wall_start + (g->now - g->guest_start);
-    if (busy > frame_ns * 9 / 10)
-        g->speed = SDL_min(g->speed + g->speed / 8, SLOWEST);
-    else if (busy < frame_ns / 2)
-        g->speed = SDL_max(g->speed - g->speed / 64, SPEED);
+    uint64_t wall = SDL_GetTicksNS(), due = g->wall_start + (g->now - g->guest_start);
+    if (wall > due + 2 * frame_ns)
+        g->speed = SDL_min(g->speed + g->speed / 4, SLOWEST);
+    else
+        g->speed = SDL_max(g->speed - g->speed / 8, SPEED);
     if (due > wall)
         SDL_DelayPrecise(due - wall);
     else if (wall - due > 50 * SDL_NS_PER_MS) {
         g->wall_start = wall;
         g->guest_start = g->now;
     }
-    g->busy_since = SDL_GetTicksNS();
 }
 
 static void frame(Guest *g)
@@ -339,6 +344,11 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
     if (pc == g->last_block && g->flat && waits(g->mem + pc, size) && g->next_event > g->now)
         g->now = g->next_event;
     g->last_block = pc;
+    if (pc == g->scaler && pc && scaler_run(g, pc)) {
+        g->moved = true;
+        uc_emu_stop(cpu);
+        return;
+    }
     if (g->capture)
         capture_block(g->capture, g, pc);
     if (g->now < g->next_event)
@@ -350,7 +360,9 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
     }
 }
 
-/* There is no memory protection. A race starts with null pointers to cars
+/* Called for addresses outside of the memory only. A hook that covers the
+   memory would slow down every write.
+   There is no memory protection. A race starts with null pointers to cars
    and reads far behind the memory, where a real bus returns ones. */
 static bool open_bus(uc_engine *cpu, uc_mem_type type, uint64_t at, int size, int64_t value,
                      void *user)
@@ -409,7 +421,7 @@ static uc_err start_cpu(Guest *g, const Program *p)
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_INSN, in_port, g, 1, 0, UC_X86_INS_IN)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_INSN, out_port, g, 1, 0, UC_X86_INS_OUT)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_MEM_READ_UNMAPPED | UC_HOOK_MEM_WRITE_UNMAPPED,
-                         open_bus, g, 1, 0)) ||
+                         open_bus, g, RAM_SIZE, UINT32_MAX)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_BLOCK, block, g, 1, 0)))
         return e;
     uint32_t flags = 0x202, esp = p->esp;
@@ -421,8 +433,8 @@ static uc_err start_cpu(Guest *g, const Program *p)
         cs = 8;
         ss = data = 16;
     }
-    int ids[] = {UC_X86_REG_CS, UC_X86_REG_SS,  UC_X86_REG_DS,    UC_X86_REG_ES,
-                 UC_X86_REG_FS, UC_X86_REG_GS,  UC_X86_REG_ESP,   UC_X86_REG_EFLAGS};
+    int ids[] = {UC_X86_REG_CS, UC_X86_REG_SS, UC_X86_REG_DS,  UC_X86_REG_ES,
+                 UC_X86_REG_FS, UC_X86_REG_GS, UC_X86_REG_ESP, UC_X86_REG_EFLAGS};
     void *values[] = {&cs, &ss, &data, &data, &data, &data, &esp, &flags};
     return uc_reg_write_batch(g->cpu, ids, values, SDL_arraysize(ids));
 }
@@ -480,12 +492,18 @@ int guest_run(Guest *g, const char *path)
 
     if (g->capture)
         capture_program(g->capture, g);
+    g->scaler = scaler_find(g);
+    g->moved = false;
     uc_err e = start_cpu(g, &p);
     g->resume = p.flat ? p.eip : p.cs * 16 + p.eip;
     while (!e && !g->done) {
         e = uc_emu_start(g->cpu, g->resume, RAM_SIZE, 0, 0);
         if (g->done || e)
             break;
+        if (g->moved) {
+            g->moved = false;
+            continue;
+        }
         if (g->vector < 0) {
             e = UC_ERR_EXCEPTION;
             break;
@@ -519,7 +537,7 @@ bool guest_init(Guest *g)
     g->vector = -1;
     g->scan = 0x9c; // The release of Enter, which started the game
     g->next_frame = frame_ns;
-    g->wall_start = g->busy_since = SDL_GetTicksNS();
+    g->wall_start = SDL_GetTicksNS();
     if (!sound_init(&g->sound, g->mem))
         fprintf(stderr, "No sound: %s\n", SDL_GetError());
     return true;
