@@ -21,10 +21,10 @@ typedef enum {
     ROAD,    // A race
     START,   // The main menu
     SETUP,
-    INTRO,   // Pictures between the races
+    INTRO,   // Choose the cup and the driver
     BOINK,   // The next stage on the map
     BIGI,    // The opening
-    GAME,    // A new game: choose the car and the cup
+    OVER,    // The ranking after a race, or the end of the game
     CREDITS,
     SPLIT,   // Logos
     FADE,    // To the menu
@@ -42,32 +42,16 @@ static const char *const programs[] = {
     "HISCORE\\HISCORE.EXE", "ROLLING.EXE",
 };
 
-static void new_game(uint8_t *s)
-{
-    static const uint32_t cars[DRIVERS] = {9, 9, 8, 1, 5, 2, 7, 8};
-    static const uint32_t times[DRIVERS] = {0x1369, 0x13f6, 0x1400, 0, 0x1428, 0, 0, 0};
-    for (uint32_t i = 0; i < DRIVERS; i++, s += DRIVER_SIZE) {
-        put32(s, i);
-        s[4] = (s[4] & ~1) | !i; // The first driver is the player.
-        put32(s + 8, cars[i]);
-        put32(s + 16, times[i]);
-        if (!i)
-            put32(s + 20, 0x582);
-    }
-    put32(s + 3, 0xffffffff);
-    put32(s + 7, 0xfffffcfc);
-    put32(s + 11, 3);
-}
-
 int launcher_run(Guest *g, const LauncherOptions *options)
 {
     static const uint8_t demos[] = {ROLLING, HISCORE, BIGI};
-    static const uint32_t tracks[] = {0x00000002, 0x00000300, 0x00010003};
+    static const uint32_t tracks[] = {0x002, 0x003, 0x103};
     unsigned demo = 0, track = 0;
-    bool fresh = true;
     uint8_t state[STATE_SIZE] = {0};
     put32(state + RESULT, 1);
     g->mode = 0x13;
+    if (options->program)
+        return guest_run(g, options->program);
     Part part = options->menu ? START : SETUP;
     if (options->demo >= 0) {
         part = ROLLING;
@@ -79,8 +63,6 @@ int launcher_run(Guest *g, const LauncherOptions *options)
             fprintf(stderr, "The game asked for unknown part %d\n", part);
             return 1;
         }
-        if (part == GAME && fresh)
-            new_game(state);
         bool fade = part == FADE || part == FADE_TO_SPLIT;
         g->dos.drive = 2;
         g->dos.cwd[0][0] = 0;
@@ -100,8 +82,7 @@ int launcher_run(Guest *g, const LauncherOptions *options)
         uint32_t result = get32(state + RESULT);
         switch (part) {
         case ROAD:
-            part = START;
-            part = ROAD;
+            part = result == 6 ? SORT : result & 255;
             break;
         case START:
             part = result & 255;
@@ -123,6 +104,8 @@ int launcher_run(Guest *g, const LauncherOptions *options)
             }
             break;
         case SETUP:
+            if (options->setup)
+                options->setup(options->user);
             part = result == 1 ? FADE_TO_SPLIT : START;
             put32(state + RESULT, result != 1);
             break;
@@ -133,11 +116,9 @@ int launcher_run(Guest *g, const LauncherOptions *options)
             part = ROAD;
             break;
         case BIGI:
-            part = START;
-            if (result)
-                put32(state + RESULT, 1);
+            part = result < 2 ? START : QUIT;
             break;
-        case GAME:
+        case OVER:
             part = result == 0 ? BOINK : result == 1 ? START : result == 2 ? CREDITS : QUIT;
             break;
         case SPLIT:
@@ -150,7 +131,7 @@ int launcher_run(Guest *g, const LauncherOptions *options)
             g->mode = 0x13;
             break;
         case SORT:
-            part = GAME;
+            part = OVER;
             break;
         case HISCORE:
         case ROLLING:

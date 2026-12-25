@@ -142,6 +142,16 @@ static void window_loop(Host *h)
     }
 }
 
+/* The gamepad sends the keys that the player chose. */
+static void bind_gamepad(void *user)
+{
+    Host *h = user;
+    size_t size = 0;
+    uint8_t *config = dos_load(&h->guest.dos, "SETUP/SETUP.CFG", &size);
+    input_bind(&h->input, config, size);
+    free(config);
+}
+
 static int run(Host *h, const char *root, const char *saves)
 {
     Guest *g = &h->guest;
@@ -179,6 +189,8 @@ static int run(Host *h, const char *root, const char *saves)
     g->frame = frame;
     g->frame_user = h;
     h->input.guest = g;
+    h->options.setup = bind_gamepad;
+    h->options.user = h;
     if (!h->screen.lock || !guest_init(g)) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
@@ -223,6 +235,7 @@ int main(int argc, char **argv)
         "  --saves DIR         Keep changes here instead of wrf-saves in the game\n"
         "  --menu              Skip the logos and the intro\n"
         "Tests:\n"
+        "  --run PROGRAM       Run one program of the game, such as GO/CREDITS.EXE\n"
         "  --demo TRACK        Show a race, from 00 to 33: country and stage\n"
         "  --headless          No window\n"
         "  --virtual-clock     Run as fast as possible, always with the same result\n"
@@ -243,6 +256,8 @@ int main(int argc, char **argv)
             h.es = true;
         else if (!strcmp(arg, "--menu"))
             h.options.menu = true;
+        else if (!strcmp(arg, "--run") && i + 1 < argc)
+            h.options.program = argv[++i];
         else if (!strcmp(arg, "--demo") && i + 1 < argc) {
             unsigned cup, stage;
             if (sscanf(argv[++i], "%1u%1u%c", &cup, &stage, &extra) != 2 || cup > 3 || stage > 3)

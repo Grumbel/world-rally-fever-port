@@ -4,7 +4,8 @@
 
 enum {
     KEY_ESCAPE = 0x01,
-    KEY_P = 0x19,
+    KEY_BACKSPACE = 0x0e,
+    KEY_ENTER = 0x1c,
     CONFIG_KEYS = 13,
     PRESS = 14000,
     RELEASE = 10000
@@ -89,7 +90,12 @@ static uint8_t button_key(const Input *in, int button)
     case SDL_GAMEPAD_BUTTON_WEST:
         return in->bound[ACCELERATE];
     case SDL_GAMEPAD_BUTTON_START:
-        return KEY_P;
+        // The pause menu of a race, and the choice in all other menus
+        return SDL_GetAtomicInt(&in->guest->racing) ? KEY_ESCAPE : KEY_ENTER;
+    case SDL_GAMEPAD_BUTTON_NORTH: // Correct the name
+        return KEY_BACKSPACE;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        return in->bound[BRAKE];
     case SDL_GAMEPAD_BUTTON_BACK:
         return KEY_ESCAPE;
     default:

@@ -431,6 +431,7 @@ int guest_run(Guest *g, const char *path)
     const char *error = "Not found";
     uint16_t segment = DOS_START + 16;
     g->program = path;
+    SDL_SetAtomicInt(&g->racing, !strcmp(path, "ROAD.EXE"));
     // The video memory carries the state of the game between programs.
     memset(g->mem, 0, VIDEO);
     memset(g->mem + IMAGE_DELTA, 0, RAM_SIZE - IMAGE_DELTA);

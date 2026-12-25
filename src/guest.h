@@ -79,6 +79,7 @@ typedef struct Guest {
     bool done, failed;
     int result;
     const char *program;
+    SDL_AtomicInt racing;
 
     SDL_Mutex *lock;
     uint8_t keys[64]; // Scan codes for port 60h
