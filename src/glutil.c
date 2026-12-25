@@ -7,7 +7,10 @@
 static GLuint shader(GLenum stage, bool es, const char *body)
 {
     const char *src[] = {es ? "#version 100\n" : "#version 330 core\n",
-                         es && stage == GL_FRAGMENT_SHADER ? "precision mediump float;\n" : "",
+                         es && stage == GL_FRAGMENT_SHADER
+                             ? "#extension GL_OES_standard_derivatives : enable\n"
+                               "precision mediump float;\n"
+                             : "",
                          es ? "#define INPUT attribute\n#define OUTPUT varying\n"
                             : "#define INPUT in\n#define OUTPUT out\n",
                          body};

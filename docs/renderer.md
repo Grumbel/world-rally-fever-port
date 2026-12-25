@@ -76,7 +76,9 @@ races stay flat.
 - The ground comes from the table of rows and the tiles instead of the
   layer, with straight edges and smooth textures at any resolution. Rows
   that the game cuts off at the bottom are continued.
-- The other layers keep the pixels of the game.
+- Objects, cars, effects, walls and fences come from the picture that the
+  game scales, see below.
+- The sky and the text keep the pixels of the game.
 - Textures keep color numbers. The shader adds the depth shade, looks up
   the palette and blends after that.
 - The tilt is a rotation by the angle of the game.
@@ -89,6 +91,31 @@ screen, the horizon is behind it. A depth of 3.15 of 320 pixels on the
 3.2 m wide screen in the headset is half the distance between the eyes,
 so the horizon looks infinitely far away. A monitor is smaller, and the
 effect with it. Raise `--depth` there.
+
+## Pictures of objects
+
+The game never draws an object larger than its picture in the files, so
+that picture has all the detail there is. `picture.c` finds it in memory
+when the game draws an item and computes the place without rounding:
+
+- **Roadside objects**: at the start of a race the game scales each picture
+  to 5 to 37 sizes, for distances in steps of 4, and stores rows of runs.
+  The first size (`4ed66`) is the picture itself.
+- **Cars**: scaled while drawing, after the engine and the tires were
+  copied into them. Their pixels identify them. Two more sets of the same
+  pictures have other colors or are shadows.
+- **Effects**: the same with zero as the clear color.
+- **Walls, fences, banners**: textures (`391ed`) on four corners. Those for
+  upright edges are stored by columns, from below.
+
+The pictures collect in an atlas. The GPU gives it the colors of the
+palette and makes smaller versions, which keep distant objects calm. If the
+place does not fit what the game drew, the layer with its pixels is used.
+A driver's name above a car is always such a layer.
+
+Compared in three races, every pixel of cars, effects and walls that the
+game drew was in the picture at that place (99.99%). Roadside objects
+reached 90% to 97%, since the prepared sizes are a few pixels off.
 
 ## Headset
 
@@ -109,5 +136,3 @@ picture looks too wide.
 - The game counts the retraces since the last frame and moves by as much,
   so its logic runs at up to 70 Hz. Higher rates need interpolation
   between two scenes.
-- Objects have larger prepared sizes in the files than the ones that the
-  game picks for a distance. Those would show more detail.

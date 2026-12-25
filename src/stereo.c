@@ -7,7 +7,7 @@
 #include <stdio.h>
 
 typedef struct {
-    float x, y, u, v, shade;
+    float x, y, u, v, shade, distance;
 } Vertex;
 
 typedef struct {
@@ -16,15 +16,18 @@ typedef struct {
 } Target;
 
 /* Texture units behind those of display.c */
-enum { MAX_VERTICES = 120000, ATLAS = 2, TILE_ATLAS };
+enum { MAX_VERTICES = 120000, ATLAS = 2, TILE_ATLAS, PICTURES, COLORS };
 
 /* The player's car is at the depth of the screen. */
 static const float screen_nearness = 0.8f;
 
 static bool gles;
-static GLuint program, show_program, textures[2], buffer, array;
+static GLuint program, picture_program, color_program, show_program, textures[4], buffer, array;
+static GLuint color_framebuffer;
 static GLint atlas_location, size_location, scale_location, show_view_location, matrix_location;
-static unsigned tiles_serial;
+static unsigned tiles_serial, pictures_serial;
+static uint8_t palette[768];
+static bool colors_known;
 static Target targets[2];
 static Scene scene;
 /* The rows of the scene and more below, which the tilt brings into view */
@@ -33,15 +36,16 @@ static GroundRow rows[ROWS];
 static Vertex vertices[MAX_VERTICES];
 static int count;
 
-static const char vertex[] = "INPUT vec2 position;\n"
-                             "INPUT vec3 texel;\n"
-                             "OUTPUT vec3 at;\n"
-                             "void main()\n"
-                             "{\n"
-                             "    at = texel;\n"
-                             "    gl_Position = vec4(position.x / 160.0 - 1.0,\n"
-                             "                       1.0 - position.y / 100.0, 0.0, 1.0);\n"
-                             "}\n";
+static const char vertex[] =
+    "INPUT vec2 position;\n"
+    "INPUT vec4 texel;\n"
+    "OUTPUT vec3 at;\n"
+    "void main()\n"
+    "{\n"
+    "    at = texel.xyz;\n"
+    "    gl_Position = vec4(position.x / 160.0 - 1.0,\n"
+    "                       1.0 - position.y / 100.0, 0.0, 1.0) * texel.w;\n"
+    "}\n";
 
 /* Like the shader for pages, with transparent texels */
 static const char fragment[] =
@@ -66,13 +70,39 @@ static const char fragment[] =
     "    COLOR = mix(top, bottom, f.y);\n"
     "}\n";
 
+/* Gives the pictures of objects their colors, for smooth scaling after that */
+static const char color_fragment[] =
+    "uniform sampler2D atlas;\n"
+    "uniform sampler2D palette;\n"
+    "void main()\n"
+    "{\n"
+    "    float index = floor(TEXTURE(atlas, at.xy).r * 255.0 + 0.5);\n"
+    "    vec4 color = vec4(TEXTURE(palette, vec2((index + 0.5) / 256.0, 0.5)).rgb, 1.0);\n"
+    "    COLOR = index < 254.5 ? color : vec4(0.0);\n"
+    "}\n";
+
+/* Close objects keep sharp texels. Smaller ones are averaged. */
+static const char picture_fragment[] =
+    "uniform sampler2D colors;\n"
+    "uniform vec2 size;\n"
+    "void main()\n"
+    "{\n"
+    "    vec2 p = at.xy - 0.5;\n"
+    "    vec2 cell = floor(p);\n"
+    "#ifdef WIDTH\n"
+    "    vec2 width = clamp(WIDTH(p), 0.01, 1.0);\n"
+    "    p = cell + clamp((p - cell - 0.5) / width + 0.5, 0.0, 1.0);\n"
+    "#endif\n"
+    "    COLOR = TEXTURE(colors, (p + 0.5) / size);\n"
+    "}\n";
+
 static const char show_vertex[] = "uniform mat4 matrix;\n"
                                   "INPUT vec2 position;\n"
-                                  "INPUT vec3 texel;\n"
+                                  "INPUT vec4 texel;\n"
                                   "OUTPUT vec3 at;\n"
                                   "void main()\n"
                                   "{\n"
-                                  "    at = texel;\n"
+                                  "    at = texel.xyz;\n"
                                   "    gl_Position = matrix * vec4(position, 0.0, 1.0);\n"
                                   "}\n";
 
@@ -97,9 +127,10 @@ static GLuint build(const char *vs, const char *fs)
 {
     char source[4096];
     snprintf(source, sizeof source, "%s%s",
-             gles ? "#define TEXTURE texture2D\n#define COLOR gl_FragColor\n"
+             gles ? "#ifdef GL_OES_standard_derivatives\n#define WIDTH fwidth\n#endif\n"
+                    "#define TEXTURE texture2D\n#define COLOR gl_FragColor\n"
                     "precision highp float;\nvarying vec3 at;\n"
-                  : "#define TEXTURE texture\nout vec4 COLOR;\nin vec3 at;\n",
+                  : "#define TEXTURE texture\n#define WIDTH fwidth\nout vec4 COLOR;\nin vec3 at;\n",
              fs);
     const char *const attributes[] = {"position", "texel", NULL};
     return gl_program(gles, vs, source, attributes);
@@ -130,7 +161,10 @@ static void image(int unit, int width, int height)
 bool stereo_init(bool es)
 {
     gles = es;
-    if (!(program = build(vertex, fragment)) || !(show_program = build(show_vertex, show_fragment)))
+    if (!(program = build(vertex, fragment)) ||
+        !(picture_program = build(vertex, picture_fragment)) ||
+        !(color_program = build(show_vertex, color_fragment)) ||
+        !(show_program = build(show_vertex, show_fragment)))
         return false;
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "palette"), DISPLAY_PALETTE_UNIT);
@@ -142,7 +176,27 @@ bool stereo_init(bool es)
     glUniform1i(glGetUniformLocation(show_program, "right"), TILE_ATLAS);
     show_view_location = glGetUniformLocation(show_program, "anaglyph");
     matrix_location = glGetUniformLocation(show_program, "matrix");
-    glGenTextures(2, textures);
+    glUseProgram(picture_program);
+    glUniform1i(glGetUniformLocation(picture_program, "colors"), COLORS);
+    glUniform2f(glGetUniformLocation(picture_program, "size"), ATLAS_SIZE, ATLAS_SIZE);
+    glUseProgram(color_program);
+    static const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    glUniformMatrix4fv(glGetUniformLocation(color_program, "matrix"), 1, GL_FALSE, identity);
+    glUniform1i(glGetUniformLocation(color_program, "atlas"), PICTURES);
+    glUniform1i(glGetUniformLocation(color_program, "palette"), DISPLAY_PALETTE_UNIT);
+    glGenTextures(4, textures);
+    image(PICTURES, ATLAS_SIZE, ATLAS_SIZE);
+    glActiveTexture(GL_TEXTURE0 + COLORS);
+    glBindTexture(GL_TEXTURE_2D, textures[COLORS - ATLAS]);
+    parameters(GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 NULL);
+    glGenFramebuffers(1, &color_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, color_framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[COLORS - ATLAS], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     image(ATLAS, ATLAS_SIZE, ATLAS_SIZE);
     image(TILE_ATLAS, TILE_WIDTH, TILE_HEIGHT * TILES);
     glActiveTexture(GL_TEXTURE0);
@@ -158,11 +212,14 @@ void stereo_quit(void)
         glDeleteFramebuffers(1, &targets[i].framebuffer);
         glDeleteTextures(1, &targets[i].texture);
     }
-    glDeleteTextures(2, textures);
+    glDeleteFramebuffers(1, &color_framebuffer);
+    glDeleteTextures(4, textures);
     glDeleteBuffers(1, &buffer);
     if (array)
         glDeleteVertexArrays(1, &array);
     glDeleteProgram(program);
+    glDeleteProgram(picture_program);
+    glDeleteProgram(color_program);
     glDeleteProgram(show_program);
 }
 
@@ -186,7 +243,7 @@ static void extend_ground(void)
 
 void stereo_upload(const Scene *s)
 {
-    scene = *s;
+    memcpy(&scene, s, offsetof(Scene, atlas));
     extend_ground();
     // The display takes the rows behind the layers.
     int rows = SDL_min(scene.atlas_rows, ATLAS_SIZE - SCREEN_HEIGHT - 2);
@@ -194,15 +251,23 @@ void stereo_upload(const Scene *s)
     glActiveTexture(GL_TEXTURE0 + ATLAS);
     glBindTexture(GL_TEXTURE_2D, textures[0]);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ATLAS_SIZE, rows, one_channel(), GL_UNSIGNED_BYTE,
-                    scene.atlas);
+                    s->atlas);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, ATLAS_SIZE - SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_HEIGHT,
                     one_channel(), GL_UNSIGNED_BYTE, scene.display);
     if (tiles_serial != scene.tiles_serial) {
         glActiveTexture(GL_TEXTURE0 + TILE_ATLAS);
         glBindTexture(GL_TEXTURE_2D, textures[1]);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, TILE_WIDTH, TILE_HEIGHT * TILES, one_channel(),
-                        GL_UNSIGNED_BYTE, scene.tiles);
+                        GL_UNSIGNED_BYTE, s->tiles);
         tiles_serial = scene.tiles_serial;
+    }
+    if (pictures_serial != scene.pictures_serial) {
+        glActiveTexture(GL_TEXTURE0 + PICTURES);
+        glBindTexture(GL_TEXTURE_2D, textures[PICTURES - ATLAS]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ATLAS_SIZE, SDL_min(scene.picture_rows, ATLAS_SIZE),
+                        one_channel(), GL_UNSIGNED_BYTE, s->pictures);
+        pictures_serial = scene.pictures_serial;
+        colors_known = false;
     }
     glActiveTexture(GL_TEXTURE0);
 }
@@ -218,7 +283,11 @@ static Vertex place(float x, float y, float nearness, float u, float v, float sh
     // The game rounds down, which moves its picture by half a pixel.
     return (Vertex){160.5f + (c * px + s * py) / square +
                         shift * (1 - fminf(nearness, 3) / screen_nearness),
-                    102 + (c * py - s * px) / square, u, v, shade};
+                    102 + (c * py - s * px) / square,
+                    u,
+                    v,
+                    shade,
+                    1};
 }
 
 static void quad(Vertex a, Vertex b, Vertex c, Vertex d) // Left and right above, then below
@@ -239,7 +308,7 @@ static void bind(void)
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), NULL);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)offsetof(Vertex, u));
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)offsetof(Vertex, u));
 }
 
 static void flush(int unit)
@@ -247,6 +316,13 @@ static void flush(int unit)
     if (!count)
         return;
     bind();
+    if (unit == PICTURES) {
+        glUseProgram(picture_program);
+        glDrawArrays(GL_TRIANGLES, 0, count);
+        glUseProgram(program);
+        count = 0;
+        return;
+    }
     glUniform1i(atlas_location, unit);
     if (unit == ATLAS)
         glUniform2f(size_location, ATLAS_SIZE, ATLAS_SIZE);
@@ -268,11 +344,49 @@ static float ground_nearness(float y)
     return used(row) ? rows[row].width / 800.0f : screen_nearness;
 }
 
+/* The picture as the game placed it, in perspective, above the crest */
+static void add_picture(const Layer *l)
+{
+    static const int around[] = {0, 1, 3, 2};
+    Vertex v[5];
+    int n = 0;
+    float limit = l->limit;
+    if (limit >= SCREEN_HEIGHT - 1) // Not behind a crest
+        limit = SCREEN_HEIGHT + MARGIN;
+    for (int i = 0; i < 4; i++) {
+        const Corner *a = &l->corners[around[i]], *b = &l->corners[around[(i + 1) & 3]];
+        float t[2] = {0, 1};
+        if (a->y > limit && b->y > limit)
+            continue;
+        if (a->y > limit)
+            t[0] = (limit - a->y) / (b->y - a->y);
+        if (b->y > limit)
+            t[1] = (limit - a->y) / (b->y - a->y);
+        // The start of each edge, and the end if the next one is cut
+        for (int j = 0; j <= (t[1] < 1) && n < 5; j++) {
+            // Nearness is linear on the screen, and so is a texel times nearness.
+            float near = a->nearness + (b->nearness - a->nearness) * t[j];
+            float u = a->u * a->nearness + (b->u * b->nearness - a->u * a->nearness) * t[j];
+            float w = a->v * a->nearness + (b->v * b->nearness - a->v * a->nearness) * t[j];
+            v[n] = place(a->x + (b->x - a->x) * t[j], a->y + (b->y - a->y) * t[j], near,
+                         l->u + u / near, l->v + w / near, 0);
+            v[n++].distance = 1 / near;
+        }
+    }
+    for (int i = 2; i < n && count + 3 <= MAX_VERTICES; i++) {
+        vertices[count++] = v[0];
+        vertices[count++] = v[i - 1];
+        vertices[count++] = v[i];
+    }
+}
+
 static void add_layer(const Layer *l)
 {
     float x0 = l->x, x1 = l->x + l->width, y0 = l->y, y1 = l->y + l->height;
     float u0 = l->u, u1 = l->u + l->width, v0 = l->v, v1 = l->v + l->height;
-    if (l->kind == LAYER_SKY) {
+    if (l->kind == LAYER_PICTURE)
+        add_picture(l);
+    else if (l->kind == LAYER_SKY) {
         // Repeat the edge where the tilt or an eye shows more.
         const float x[] = {x0 - MARGIN, x0, x1, x1 + MARGIN}, y[] = {y0 - MARGIN, y0, y1};
         const float u[] = {u0 + 0.5f, u0 + 0.5f, u1 - 0.5f, u1 - 0.5f};
@@ -368,11 +482,38 @@ static bool resize(Target *t, int width, int height)
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 }
 
+void stereo_palette(const uint8_t new_palette[768])
+{
+    if (memcmp(palette, new_palette, sizeof palette))
+        colors_known = false;
+    memcpy(palette, new_palette, sizeof palette);
+}
+
+static void color_pictures(void)
+{
+    float part = (float)SDL_min(scene.picture_rows, ATLAS_SIZE) / ATLAS_SIZE;
+    glBindFramebuffer(GL_FRAMEBUFFER, color_framebuffer);
+    glViewport(0, 0, ATLAS_SIZE, ATLAS_SIZE);
+    glUseProgram(color_program);
+    quad((Vertex){-1, -1, 0, 0, 0, 1}, (Vertex){1, -1, 1, 0, 0, 1},
+         (Vertex){-1, 2 * part - 1, 0, part, 0, 1}, (Vertex){1, 2 * part - 1, 1, part, 0, 1});
+    bind();
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    count = 0;
+    glActiveTexture(GL_TEXTURE0 + COLORS);
+    glBindTexture(GL_TEXTURE_2D, textures[COLORS - ATLAS]);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glActiveTexture(GL_TEXTURE0);
+    colors_known = true;
+}
+
 void stereo_render(int eye, bool race, float parallax, int width, int height)
 {
     Target *t = &targets[eye > 0];
     if (!resize(t, width, height))
         return;
+    if (race && !colors_known)
+        color_pictures();
     glBindFramebuffer(GL_FRAMEBUFFER, t->framebuffer);
     if (!race) {
         display_draw(width, height);
@@ -393,6 +534,8 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
     glScissor(0, below, width, height - above - below);
     for (int i = 0; i < scene.count; i++) {
         const Layer *l = &scene.layers[i];
+        if (i && (l->kind == LAYER_PICTURE) != (l[-1].kind == LAYER_PICTURE))
+            flush(l->kind == LAYER_PICTURE ? ATLAS : PICTURES);
         add_layer(l);
         if (l->kind == LAYER_GROUND) {
             // The drawn rows stay below, for tiles that are missing.
@@ -401,11 +544,11 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
             flush(TILE_ATLAS);
         }
     }
-    flush(ATLAS);
+    flush(scene.count && scene.layers[scene.count - 1].kind == LAYER_PICTURE ? PICTURES : ATLAS);
     glDisable(GL_SCISSOR_TEST);
     const float top = ATLAS_SIZE - SCREEN_HEIGHT;
-    quad((Vertex){0, 0, 0, top, 0}, (Vertex){320, 0, 320, top, 0},
-         (Vertex){0, 200, 0, ATLAS_SIZE, 0}, (Vertex){320, 200, 320, ATLAS_SIZE, 0});
+    quad((Vertex){0, 0, 0, top, 0, 1}, (Vertex){320, 0, 320, top, 0, 1},
+         (Vertex){0, 200, 0, ATLAS_SIZE, 0, 1}, (Vertex){320, 200, 320, ATLAS_SIZE, 0, 1});
     flush(ATLAS);
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -417,8 +560,8 @@ static void begin_show(const float matrix[16], bool anaglyph)
     glUseProgram(show_program);
     glUniformMatrix4fv(matrix_location, 1, GL_FALSE, matrix);
     glUniform1f(show_view_location, anaglyph);
-    quad((Vertex){-1, 1, 0, 1, 0}, (Vertex){1, 1, 1, 1, 0}, (Vertex){-1, -1, 0, 0, 0},
-         (Vertex){1, -1, 1, 0, 0});
+    quad((Vertex){-1, 1, 0, 1, 0, 1}, (Vertex){1, 1, 1, 1, 0, 1}, (Vertex){-1, -1, 0, 0, 0, 1},
+         (Vertex){1, -1, 1, 0, 0, 1});
     bind();
 }
 

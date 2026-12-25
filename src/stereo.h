@@ -8,6 +8,8 @@ typedef enum { VIEW_ORIGINAL, VIEW_NATIVE, VIEW_SIDE_BY_SIDE, VIEW_ANAGLYPH, VIE
 bool stereo_init(bool es);
 void stereo_quit(void);
 void stereo_upload(const Scene *scene);
+/* That of the page given to display_upload */
+void stereo_palette(const uint8_t palette[768]);
 /* Renders the picture of an eye, or both with an eye of 0. Without a scene it is
    the last page of display_upload. Parallax moves the horizon by as many
    pixels of the game to the side of the eye. */

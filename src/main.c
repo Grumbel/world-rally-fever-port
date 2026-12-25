@@ -114,6 +114,7 @@ static void draw(Host *h, const Page *page, int width, int height)
     View view = h->view;
     bool fresh = false, race = view && capture_take(h->guest.capture, &scene, &fresh);
     display_upload(page);
+    stereo_palette(page->palette);
     if (fresh)
         stereo_upload(&scene);
     if (!view) {
@@ -144,6 +145,7 @@ static void draw_vr(Host *h, const Page *page, bool turned, int width, int heigh
     // The head moves more often than the game draws.
     if (fresh || turned) {
         display_upload(page);
+        stereo_palette(page->palette);
         for (int eye = LEFT_EYE; eye <= RIGHT_EYE; eye += 2)
             stereo_render(eye, race, h->depth, WIDTH, HEIGHT);
     }

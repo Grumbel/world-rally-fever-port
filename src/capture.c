@@ -2,6 +2,7 @@
 #include "capture.h"
 #include "bytes.h"
 #include "guest.h"
+#include "picture.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@ typedef struct {
     const char *program;
     Mark marks[18];
     uint32_t rows, tiles, cosine, sine, border, quads, corners;
+    uint32_t objects, walls; // Distance of the code from that in ROLLING.EXE
 } Version;
 
 /* The marks share their distances within a source file of the game. */
@@ -62,6 +64,8 @@ typedef struct {
         blit + 0x5889b,                                                                            \
         quad + 0x38bb5,                                                                            \
         quad + 0x38bbc,                                                                            \
+        blit,                                                                                      \
+        quad,                                                                                      \
     }
 
 static const Version versions[] = {
@@ -83,6 +87,7 @@ struct Capture {
     bool complete, blitting, valid;
     uint8_t expected[SCREEN_PIXELS]; // On the screen after the race drew it
     Scene *building, *shared;
+    Pictures pictures;
     bool fresh, tiles_known;
     unsigned serial;
     SDL_Mutex *lock;
@@ -114,7 +119,13 @@ static Layer *add(Capture *c, LayerKind kind, SDL_Rect r)
     if (c->shelf + r.h + 2 > ATLAS_SIZE)
         return NULL;
     Layer *l = &s->layers[s->count++];
-    *l = (Layer){kind, r.x, r.y, r.w, r.h, c->shelf_x + 1, c->shelf + 1, {0}};
+    *l = (Layer){.kind = kind,
+                 .x = r.x,
+                 .y = r.y,
+                 .width = r.w,
+                 .height = r.h,
+                 .u = c->shelf_x + 1,
+                 .v = c->shelf + 1};
     for (int y = -1; y <= r.h; y++) {
         uint8_t *out = s->atlas + (l->v + y) * ATLAS_SIZE + l->u;
         if (y < 0 || y == r.h)
@@ -216,12 +227,55 @@ static void find_depth(const Capture *c, const Guest *g, Layer *l)
     }
 }
 
-static void end(Capture *c, const Guest *g, LayerKind kind)
+/* The part of the screen where the picture should be, for comparison */
+static bool agrees(const Layer *l, SDL_Rect r)
+{
+    float left = SCREEN_WIDTH, right = 0, top = SCREEN_HEIGHT, bottom = 0;
+    for (int i = 0; i < 4; i++) {
+        left = fminf(left, l->corners[i].x);
+        right = fmaxf(right, l->corners[i].x);
+        top = fminf(top, l->corners[i].y);
+        bottom = fmaxf(bottom, l->corners[i].y);
+    }
+    const float slack = 8; // The prepared sizes are a few pixels too large.
+    return r.x > left - slack && r.x + r.w < right + slack && r.y > top - slack &&
+           r.y + r.h < bottom + slack;
+}
+
+/* Use the picture that the game scaled, if that is known. */
+static void end_item(Capture *c, const Guest *g)
+{
+    Scene *s = c->building;
+    SDL_Rect r = drawn(c);
+    Layer picture = {.kind = LAYER_PICTURE};
+    bool found = r.w > 0 && picture_find(&c->pictures, s, g, c->item, &picture);
+    bool named = found && picture_named(c->item);
+    if (found && !named)
+        found = agrees(&picture, r);
+    Layer *l = found && !named ? NULL : add(c, LAYER_ITEM, r);
+    if (l)
+        find_depth(c, g, l);
+    if (l && named) { // Leave the text.
+        int left = 0;
+        for (int y = 0; y < r.h; y++)
+            for (int x = 0; x < r.w; x++) {
+                uint8_t *pixel = s->atlas + (l->v + y) * ATLAS_SIZE + l->u + x;
+                if (*pixel != CLEAR && picture_covers(s, &picture, r.x + x, r.y + y))
+                    *pixel = CLEAR;
+                left += *pixel != CLEAR;
+            }
+        if (!left)
+            s->count--;
+    }
+    if (found && s->count < MAX_LAYERS)
+        s->layers[s->count++] = picture;
+    compose(c, r);
+}
+
+static void end(Capture *c, LayerKind kind)
 {
     SDL_Rect r = drawn(c);
-    Layer *l = add(c, kind, r);
-    if (l && kind == LAYER_ITEM)
-        find_depth(c, g, l);
+    add(c, kind, r);
     compose(c, r);
 }
 
@@ -253,12 +307,14 @@ static void begin_blit(Capture *c, const Guest *g)
 
 static void copy_scene(Scene *to, const Scene *from)
 {
+    bool tiles = to->tiles_serial != from->tiles_serial;
+    bool pictures = to->pictures_serial != from->pictures_serial;
     memcpy(to, from, offsetof(Scene, atlas));
     memcpy(to->atlas, from->atlas, (size_t)from->atlas_rows * ATLAS_SIZE);
-    if (to->tiles_serial != from->tiles_serial) {
+    if (tiles)
         memcpy(to->tiles, from->tiles, TILE_BYTES);
-        to->tiles_serial = from->tiles_serial;
-    }
+    if (pictures)
+        memcpy(to->pictures, from->pictures, (size_t)from->picture_rows * ATLAS_SIZE);
 }
 
 static void end_blit(Capture *c, const uint8_t *video)
@@ -302,6 +358,7 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
         }
         for (int i = 0; i < SCREEN_HEIGHT; i++)
             c->building->rows[i].tile[0] = -1;
+        pictures_begin(&c->pictures, c->building);
         c->target = back;
         add(c, LAYER_SKY, (SDL_Rect){0, 0, SCREEN_WIDTH, SCREEN_HEIGHT});
         break;
@@ -318,7 +375,7 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
         break;
     case ITEM_END:
         if (c->drawing == ITEM_BEGIN)
-            end(c, g, LAYER_ITEM);
+            end_item(c, g);
         break;
     case GROUND_BEGIN:
         if (c->drawing || c->complete)
@@ -329,12 +386,12 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
     case GROUND_END:
         if (c->drawing != GROUND_BEGIN)
             return;
-        end(c, g, LAYER_GROUND);
+        end(c, LAYER_GROUND);
         begin(c, GROUND_END, back);
         break;
     case SHADOW_END:
         if (c->drawing == GROUND_END)
-            end(c, g, LAYER_SHADOW);
+            end(c, LAYER_SHADOW);
         break;
     case OVERLAY_BEGIN:
         if (!c->drawing && !c->complete)
@@ -343,7 +400,7 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
     case OVERLAY_END:
         if (c->drawing != OVERLAY_BEGIN)
             return;
-        end(c, g, LAYER_OVERLAY);
+        end(c, LAYER_OVERLAY);
         restore(c);
         c->complete = true;
         break;
@@ -396,6 +453,9 @@ void capture_program(Capture *c, Guest *g)
         for (const Mark *m = v->marks; m->place; m++)
             c->places[m->at + IMAGE_DELTA - FIRST] = m->place;
         c->version = v;
+        c->pictures.objects = v->objects;
+        c->pictures.quads = v->walls;
+        pictures_clear(&c->pictures, c->building);
     }
 }
 
