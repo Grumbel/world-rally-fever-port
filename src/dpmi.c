@@ -105,6 +105,21 @@ uint16_t dos_resize(Guest *g, uint16_t segment, uint16_t paragraphs)
     return 0;
 }
 
+/* BOINK and SPLIT install their timer handler at the counter in front of it.
+   The zeros run as "add [eax], al" and damage whatever EAX points to, at
+   times the program itself. Start at the PUSHAD and PUSHFD behind them. */
+static uint32_t skip_counter(const Guest *g, uint32_t handler)
+{
+    static const uint8_t start[] = {0x87, 0xdb, 0, 0, 0, 0, 0x60, 0x9c};
+    if (handler > RAM_SIZE - sizeof start)
+        return handler;
+    if (!memcmp(g->mem + handler, start, sizeof start))
+        return handler + 6;
+    if (!memcmp(g->mem + handler, start + 2, sizeof start - 2))
+        return handler + 4;
+    return handler;
+}
+
 static void free_selector(Guest *g, uint16_t selector)
 {
     SDL_zero(g->selectors[selector / 8]);
@@ -214,7 +229,7 @@ bool dpmi_int(Guest *g, Regs *r)
         break;
     case 0x0205:
         g->vectors[r->ebx & 255].selector = r->ecx;
-        g->vectors[r->ebx & 255].offset = r->edx;
+        g->vectors[r->ebx & 255].offset = skip_counter(g, r->edx);
         break;
     case 0x0300:
         ok = real_interrupt(g, r);
