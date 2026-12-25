@@ -33,7 +33,7 @@ typedef struct {
 typedef struct {
     const char *program;
     Mark marks[18];
-    uint32_t rows, tiles, cosine, sine, border, quads, corners;
+    uint32_t rows, pieces, tiles, cosine, sine, border, quads, corners;
     uint32_t objects, walls; // Distance of the code from that in ROLLING.EXE
 } Version;
 
@@ -58,6 +58,7 @@ typedef struct {
          {blit + 0x58935, DISPLAY_BEGIN},                                                          \
          {blit + 0x58952, DISPLAY_END}},                                                           \
         ground + 0x634b1,                                                                          \
+        ground + 0x6316b,                                                                          \
         ground + 0x6350a,                                                                          \
         blit + 0x587d8,                                                                            \
         blit + 0x58800,                                                                            \
@@ -279,6 +280,51 @@ static void end(Capture *c, LayerKind kind)
     compose(c, r);
 }
 
+/* The table of rows rounds a lot in the distance, so take what the game
+   makes it from. */
+static void read_pieces(Capture *c, const Guest *g)
+{
+    enum { SEGMENT = 14 };
+    Scene *s = c->building;
+    uint32_t code = c->version->pieces;
+    uint32_t bends = data(g, code + 0x26), start = data(g, code + 0x35);
+    uint32_t offset = data(g, code + 0x50), end = data(g, code + 0x63);
+    uint32_t begin = data(g, code + 0x6a), far = data(g, code + 0xc0);
+    uint32_t height = data(g, code + 0xed), pitch = data(g, code + 0x12a);
+    uint32_t side = data(g, code + 0x202);
+    s->piece_count = 0;
+    if (!bends || !start || !offset || !end || !begin || !far || !height || !pitch || !side)
+        return;
+    start = get32(g->mem + start), end = get32(g->mem + end);
+    int z = NEAREST - (int)get32(g->mem + offset), limit = get32(g->mem + far);
+    if (begin >= end || end >= RAM_SIZE || start < begin || start >= end || z < 0 || z > NEAREST ||
+        limit <= NEAREST || limit > MAX_BENDS)
+        return;
+    s->side = (int32_t)get32(g->mem + side);
+    s->pitch = (int32_t)get32(g->mem + pitch) / 65536.0f;
+    // One more piece behind, which the tilt brings into view
+    uint32_t at = start == begin ? end - SEGMENT : start - SEGMENT;
+    int camera = get32(g->mem + height);
+    for (z -= PIECE_LENGTH; z < limit && s->piece_count < MAX_PIECES; z += PIECE_LENGTH) {
+        uint32_t next = at + SEGMENT >= end ? begin : at + SEGMENT;
+        GroundPiece *p = &s->pieces[s->piece_count++];
+        for (int i = 0; i < 3; i++)
+            p->tile[i] = get16(g->mem + at + 4 + 2 * i);
+        p->z = z;
+        p->near = camera - (int16_t)get16(g->mem + at + 2);
+        p->far = camera - (int16_t)get16(g->mem + next + 2);
+        at = next;
+    }
+    s->bend_count = limit - NEAREST;
+    // Whole numbers would make steps of a pixel nearby.
+    for (int i = 0; i < s->bend_count; i++) {
+        int n = SDL_min(8, SDL_min(i, s->bend_count - 1 - i)), sum = 0;
+        for (int j = i - n; j <= i + n; j++)
+            sum += (int16_t)get16(g->mem + bends + 2 * j);
+        s->bends[i] = (float)sum / (2 * n + 1);
+    }
+}
+
 static void read_ground(Capture *c, const Guest *g)
 {
     Scene *s = c->building;
@@ -286,6 +332,7 @@ static void read_ground(Capture *c, const Guest *g)
     if (!rows || !tiles || (tiles = get32(g->mem + tiles)) >= RAM_SIZE - TILE_BYTES)
         return;
     memcpy(s->rows, g->mem + rows, sizeof s->rows);
+    read_pieces(c, g);
     s->rows[SCREEN_HEIGHT - 1].tile[0] = -1; // The game leaves out the last row.
     if (!c->tiles_known) {
         memcpy(s->tiles, g->mem + tiles, TILE_BYTES);
@@ -356,6 +403,7 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
             SDL_UnlockMutex(c->lock);
             break;
         }
+        c->building->piece_count = 0;
         for (int i = 0; i < SCREEN_HEIGHT; i++)
             c->building->rows[i].tile[0] = -1;
         pictures_begin(&c->pictures, c->building);

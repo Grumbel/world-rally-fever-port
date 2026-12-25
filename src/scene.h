@@ -15,6 +15,10 @@ enum {
     TILE_HEIGHT = 32,
     TILES = 16,
     TILE_BYTES = TILE_WIDTH * TILE_HEIGHT * TILES,
+    PIECE_LENGTH = 64,
+    NEAREST = 64, // Depth of the last row of the screen
+    MAX_PIECES = 64,
+    MAX_BENDS = 4096,
     CLEAR = 0xff, // Color number of transparent pixels
 };
 
@@ -48,10 +52,22 @@ typedef struct {
     int16_t v, width, left, shade;
 } GroundRow;
 
+/* The road consists of flat pieces that follow each other in depth. Heights
+   are below the camera. */
+typedef struct {
+    int16_t tile[3];
+    float z, near, far; // Start, and the heights there and at the end
+} GroundPiece;
+
 typedef struct {
     Layer layers[MAX_LAYERS]; // From back to front
     int count;
     GroundRow rows[SCREEN_HEIGHT];
+    GroundPiece pieces[MAX_PIECES]; // From the camera on
+    int piece_count;
+    float side, pitch;      // Of the camera, and height per unit of depth
+    float bends[MAX_BENDS]; // Shift of the road for each unit of depth from NEAREST on
+    int bend_count;
     float cosine, sine;             // Of the tilt, times the scale of 250 / 256
     int border;                     // Rows missing at the top and bottom of a small picture
     uint8_t display[SCREEN_PIXELS]; // Text and gauges after the tilt

@@ -30,9 +30,6 @@ pictures, but every part has a depth.
 
 All of it uses one palette of 256 colors.
 
-A script rebuilt the ground of a running race from the table at `64ea8`
-and the tiles alone, and it looks the same as in the game.
-
 The pictures come from the files in [asset formats](assets.md).
 
 ## Layers
@@ -62,14 +59,16 @@ races stay flat.
 
 `stereo.c` draws the layers from back to front:
 
-- The ground comes from the table of rows and the tiles instead of the
-  layer, with straight edges and smooth textures at any resolution. Rows
-  that the game cuts off at the bottom are continued.
+- The ground comes from the segments of the track instead of the layer.
+  Each is a flat piece 64 units deep with one tile, drawn in perspective
+  with mipmaps and anisotropic filtering. The table of rows is too coarse:
+  in the distance the texture jumps by any number of rows from one to the
+  next. The four depth shades blend into each other.
 - Objects, cars, effects, walls and fences come from the picture that the
   game scales, see below.
 - The sky and the text keep the pixels of the game.
-- Textures keep color numbers. The shader adds the depth shade, looks up
-  the palette and blends after that.
+- The sky and the text keep color numbers in their textures. The shader
+  looks up the palette and blends after that.
 - The tilt is a rotation by the angle of the game.
 - The display lies in the plane of the screen.
 
@@ -125,5 +124,6 @@ picture looks too wide.
 ## Ideas
 
 - The game counts the retraces since the last frame and moves by as much,
-  so its logic runs at up to 70 Hz. Higher rates need interpolation
-  between two scenes.
+  so its logic runs at up to 70 Hz. Other rates need interpolation
+  between two scenes. A display with 60 Hz leaves out every seventh
+  picture.

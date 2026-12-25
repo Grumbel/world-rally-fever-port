@@ -16,23 +16,25 @@ typedef struct {
 } Target;
 
 /* Texture units behind those of display.c */
-enum { MAX_VERTICES = 120000, ATLAS = 2, TILE_ATLAS, PICTURES, COLORS };
+enum { ATLAS = 2, TILE_ATLAS, PICTURES, COLORS, GROUND_COLORS };
+enum {
+    MAX_VERTICES = 120000,
+    TILE_SPACING = 1024, // Between the U of tiles, for the shader
+};
 
 /* The player's car is at the depth of the screen. */
 static const float screen_nearness = 0.8f;
 
 static bool gles;
-static GLuint program, picture_program, color_program, show_program, textures[4], buffer, array;
-static GLuint color_framebuffer;
+static GLuint program, picture_program, ground_program, color_program, tile_program, show_program;
+static GLuint textures[5], buffer, array, color_framebuffers[2];
 static GLint atlas_location, size_location, scale_location, show_view_location, matrix_location;
 static unsigned tiles_serial, pictures_serial;
 static uint8_t palette[768];
 static bool colors_known;
 static Target targets[2];
 static Scene scene;
-/* The rows of the scene and more below, which the tilt brings into view */
-enum { MARGIN = 32, ROWS = SCREEN_HEIGHT + MARGIN };
-static GroundRow rows[ROWS];
+enum { MARGIN = 32 }; // Outside of the picture, which the tilt brings into view
 static Vertex vertices[MAX_VERTICES];
 static int count;
 
@@ -94,6 +96,46 @@ static const char picture_fragment[] =
     "    p = cell + clamp((p - cell - 0.5) / width + 0.5, 0.0, 1.0);\n"
     "#endif\n"
     "    COLOR = TEXTURE(colors, (p + 0.5) / size);\n"
+    "}\n";
+
+/* The road's tiles in their colors, one quarter for each of the four shades.
+   The edges of a tile repeat around it, which smaller versions need. */
+static const char tile_fragment[] =
+    "uniform sampler2D atlas;\n"
+    "uniform sampler2D palette;\n"
+    "void main()\n"
+    "{\n"
+    "    vec2 p = floor(at.xy * 2048.0);\n"
+    "    vec2 quarter = floor(p / 1024.0);\n"
+    "    p -= quarter * 1024.0;\n"
+    "    float tile = floor(p.y / 64.0);\n"
+    "    p = clamp(p - vec2(32.0, tile * 64.0 + 16.0), vec2(0.0), vec2(639.0, 31.0));\n"
+    "    p = (p + vec2(0.5, tile * 32.0 + 0.5)) / vec2(640.0, 512.0);\n"
+    "    float index = floor(TEXTURE(atlas, p).r * 255.0 + 0.5) + quarter.x + 2.0 * quarter.y;\n"
+    "    index = mod(index, 256.0);\n"
+    "    COLOR = vec4(TEXTURE(palette, vec2((index + 0.5) / 256.0, 0.5)).rgb, 1.0);\n"
+    "}\n";
+
+/* Like the shader for pictures. The same place in all four shades keeps the
+   choice of the smaller version steady. */
+static const char ground_fragment[] =
+    "uniform sampler2D colors;\n"
+    "vec4 shade(vec2 p, float number)\n"
+    "{\n"
+    "    vec2 quarter = vec2(mod(number, 2.0), floor(number / 2.0));\n"
+    "    float weight = max(1.0 - abs(clamp(at.z, 0.0, 3.0) - number), 0.0);\n"
+    "    return TEXTURE(colors, p + quarter * 0.5) * weight;\n"
+    "}\n"
+    "void main()\n"
+    "{\n"
+    "    float tile = floor(at.x / 1024.0);\n"
+    "    vec2 p = vec2(at.x - tile * 1024.0 - 128.0, at.y) - 0.5;\n"
+    "#ifdef WIDTH\n"
+    "    vec2 cell = floor(p), width = clamp(WIDTH(p), 0.01, 1.0);\n"
+    "    p = cell + clamp((p - cell - 0.5) / width + 0.5, 0.0, 1.0);\n"
+    "#endif\n"
+    "    p = (p + 0.5 + vec2(32.0, tile * 64.0 + 16.0)) / 2048.0;\n"
+    "    COLOR = shade(p, 0.0) + shade(p, 1.0) + shade(p, 2.0) + shade(p, 3.0);\n"
     "}\n";
 
 static const char show_vertex[] = "uniform mat4 matrix;\n"
@@ -158,12 +200,38 @@ static void image(int unit, int width, int height)
                  GL_UNSIGNED_BYTE, NULL);
 }
 
+/* A texture with smaller versions that a program can draw into */
+static void color_texture(int unit, GLuint framebuffer)
+{
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D, textures[unit - ATLAS]);
+    parameters(GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 NULL);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[unit - ATLAS], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void sources(GLuint id, int atlas)
+{
+    static const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    glUseProgram(id);
+    glUniformMatrix4fv(glGetUniformLocation(id, "matrix"), 1, GL_FALSE, identity);
+    glUniform1i(glGetUniformLocation(id, "atlas"), atlas);
+    glUniform1i(glGetUniformLocation(id, "palette"), DISPLAY_PALETTE_UNIT);
+}
+
 bool stereo_init(bool es)
 {
     gles = es;
     if (!(program = build(vertex, fragment)) ||
         !(picture_program = build(vertex, picture_fragment)) ||
+        !(ground_program = build(vertex, ground_fragment)) ||
         !(color_program = build(show_vertex, color_fragment)) ||
+        !(tile_program = build(show_vertex, tile_fragment)) ||
         !(show_program = build(show_vertex, show_fragment)))
         return false;
     glUseProgram(program);
@@ -179,24 +247,21 @@ bool stereo_init(bool es)
     glUseProgram(picture_program);
     glUniform1i(glGetUniformLocation(picture_program, "colors"), COLORS);
     glUniform2f(glGetUniformLocation(picture_program, "size"), ATLAS_SIZE, ATLAS_SIZE);
-    glUseProgram(color_program);
-    static const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    glUniformMatrix4fv(glGetUniformLocation(color_program, "matrix"), 1, GL_FALSE, identity);
-    glUniform1i(glGetUniformLocation(color_program, "atlas"), PICTURES);
-    glUniform1i(glGetUniformLocation(color_program, "palette"), DISPLAY_PALETTE_UNIT);
-    glGenTextures(4, textures);
+    glUseProgram(ground_program);
+    glUniform1i(glGetUniformLocation(ground_program, "colors"), GROUND_COLORS);
+    sources(color_program, PICTURES);
+    sources(tile_program, TILE_ATLAS);
+    glGenTextures(5, textures);
+    glGenFramebuffers(2, color_framebuffers);
     image(PICTURES, ATLAS_SIZE, ATLAS_SIZE);
-    glActiveTexture(GL_TEXTURE0 + COLORS);
-    glBindTexture(GL_TEXTURE_2D, textures[COLORS - ATLAS]);
-    parameters(GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 NULL);
-    glGenFramebuffers(1, &color_framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, color_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[COLORS - ATLAS], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    color_texture(COLORS, color_framebuffers[0]);
+    color_texture(GROUND_COLORS, color_framebuffers[1]);
+    // Smaller versions than this would mix neighbors in the atlas. The road
+    // is seen from a low angle, so it also needs more samples in depth.
+    if (!es)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 4);
+    if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic"))
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 16);
     image(ATLAS, ATLAS_SIZE, ATLAS_SIZE);
     image(TILE_ATLAS, TILE_WIDTH, TILE_HEIGHT * TILES);
     glActiveTexture(GL_TEXTURE0);
@@ -212,39 +277,22 @@ void stereo_quit(void)
         glDeleteFramebuffers(1, &targets[i].framebuffer);
         glDeleteTextures(1, &targets[i].texture);
     }
-    glDeleteFramebuffers(1, &color_framebuffer);
-    glDeleteTextures(4, textures);
+    glDeleteFramebuffers(2, color_framebuffers);
+    glDeleteTextures(5, textures);
     glDeleteBuffers(1, &buffer);
     if (array)
         glDeleteVertexArrays(1, &array);
     glDeleteProgram(program);
     glDeleteProgram(picture_program);
+    glDeleteProgram(ground_program);
     glDeleteProgram(color_program);
+    glDeleteProgram(tile_program);
     glDeleteProgram(show_program);
-}
-
-/* Continue the road towards the player. */
-static void extend_ground(void)
-{
-    memcpy(rows, scene.rows, sizeof scene.rows);
-    int last = SCREEN_HEIGHT - 2;
-    const GroundRow a = rows[last - 8], b = rows[last];
-    for (int y = last + 1; y < ROWS; y++) {
-        rows[y] = b;
-        if (a.tile[0] < 0 || b.tile[0] < 0 || b.width <= a.width)
-            continue;
-        int n = y - last;
-        rows[y].width = b.width + (b.width - a.width) * n / 8;
-        rows[y].left = b.left + (b.left - a.left) * n / 8;
-        int step = (rows[last - 1].v - b.v) & (TILE_HEIGHT - 1);
-        rows[y].v = (b.v - step * n) & (TILE_HEIGHT - 1);
-    }
 }
 
 void stereo_upload(const Scene *s)
 {
     memcpy(&scene, s, offsetof(Scene, atlas));
-    extend_ground();
     // The display takes the rows behind the layers.
     int rows = SDL_min(scene.atlas_rows, ATLAS_SIZE - SCREEN_HEIGHT - 2);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -260,6 +308,7 @@ void stereo_upload(const Scene *s)
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, TILE_WIDTH, TILE_HEIGHT * TILES, one_channel(),
                         GL_UNSIGNED_BYTE, s->tiles);
         tiles_serial = scene.tiles_serial;
+        colors_known = false;
     }
     if (pictures_serial != scene.pictures_serial) {
         glActiveTexture(GL_TEXTURE0 + PICTURES);
@@ -316,32 +365,25 @@ static void flush(int unit)
     if (!count)
         return;
     bind();
-    if (unit == PICTURES) {
-        glUseProgram(picture_program);
+    if (unit == PICTURES || unit == TILE_ATLAS) {
+        glUseProgram(unit == PICTURES ? picture_program : ground_program);
         glDrawArrays(GL_TRIANGLES, 0, count);
         glUseProgram(program);
         count = 0;
         return;
     }
     glUniform1i(atlas_location, unit);
-    if (unit == ATLAS)
-        glUniform2f(size_location, ATLAS_SIZE, ATLAS_SIZE);
-    else
-        glUniform2f(size_location, TILE_WIDTH, TILE_HEIGHT * TILES);
+    glUniform2f(size_location, ATLAS_SIZE, ATLAS_SIZE);
     glDrawArrays(GL_TRIANGLES, 0, count);
     count = 0;
-}
-
-static bool used(int y)
-{
-    return y >= 0 && y < ROWS && rows[y].tile[0] >= 0;
 }
 
 /* Shadows lie on the ground. Rows are 800 units wide at a scale of 1. */
 static float ground_nearness(float y)
 {
     int row = SDL_clamp((int)y, 0, SCREEN_HEIGHT - 2);
-    return used(row) ? rows[row].width / 800.0f : screen_nearness;
+    const GroundRow *r = &scene.rows[row];
+    return r->tile[0] >= 0 ? r->width / 800.0f : screen_nearness;
 }
 
 static Corner between(const Corner *a, const Corner *b, float t)
@@ -446,49 +488,63 @@ static void add_layer(const Layer *l)
     }
 }
 
-/* Two rows belong to the same slope if the road gets wider downwards. */
-static bool joined(int above, int below)
+/* An edge of the road's surface across the screen */
+typedef struct {
+    float y, left, width, v, shade, nearness;
+} GroundEdge;
+
+static GroundEdge ground_edge(const GroundPiece *p, float z)
 {
-    return used(above) && used(below) && rows[below].width >= rows[above].width &&
-           rows[below].width < rows[above].width * 1.5f + 8;
+    float t = (z - p->z) / PIECE_LENGTH, scale = 64 / z;
+    float below = p->near + (p->far - p->near) * t + scene.pitch * (z - NEAREST);
+    float at = SDL_clamp(z - NEAREST, 0, scene.bend_count - 1);
+    int i = SDL_min((int)at, scene.bend_count - 2);
+    float bend = scene.bends[i] + (scene.bends[i + 1] - scene.bends[i]) * (at - i);
+    // The game darkens in steps of 160 units, here they blend.
+    return (GroundEdge){100.5f + below * scale,
+                        160 + (scene.side + bend - 400) * scale,
+                        800 * scale,
+                        t * TILE_HEIGHT,
+                        3.5f - (z - NEAREST) / 160,
+                        scale};
 }
 
-/* The road at full resolution. Rows of the game become strips whose edges
-   meet, and the texture runs on between them. */
+static Vertex ground_corner(const GroundEdge *e, int tile, int column, int right)
+{
+    Vertex v = place(e->left + (column + right) * e->width, e->y, e->nearness,
+                     tile * TILE_SPACING + TILE_SPACING / 8 + right * TILE_WIDTH, e->v, e->shade);
+    v.distance = 1 / e->nearness;
+    return v;
+}
+
+/* The road in perspective, at full resolution. Closer pieces cover those
+   behind a crest. */
 static void add_ground(void)
 {
-    for (int y = 0; y < ROWS; y++) {
-        const GroundRow *r = &rows[y], *a = r - 1, *b = r + 1;
-        if (!used(y) || r->width <= 0)
+    static const float closest = 48; // Further down than the margin
+    for (int i = scene.piece_count - 1; i >= 0; i--) {
+        const GroundPiece *p = &scene.pieces[i];
+        float begin = fmaxf(p->z, closest);
+        float end = fminf(p->z + PIECE_LENGTH, NEAREST + scene.bend_count - 1);
+        // Bends are straight between the strips.
+        int strips = begin < 512 ? 8 : 2;
+        if (end <= begin)
             continue;
-        bool up = joined(y - 1, y), down = joined(y, y + 1);
-        float left[2] = {r->left, r->left}, width[2] = {r->width, r->width};
-        if (up)
-            left[0] = (r->left + a->left) / 2.0f, width[0] = (r->width + a->width) / 2.0f;
-        if (down)
-            left[1] = (r->left + b->left) / 2.0f, width[1] = (r->width + b->width) / 2.0f;
-        // The texture runs towards the horizon. Far rows skip most of it.
-        float v[2] = {r->v + 0.5f, r->v + 0.5f};
-        int ahead = up ? (a->v - r->v) & (TILE_HEIGHT - 1) : 0;
-        int behind = down ? (r->v - b->v) & (TILE_HEIGHT - 1) : 0;
-        if (ahead <= 8)
-            v[0] = fminf(v[0] + ahead / 2.0f, TILE_HEIGHT - 0.5f);
-        if (behind <= 8)
-            v[1] = fmaxf(v[1] - behind / 2.0f, 0.5f);
-        float shade = r->shade & 0xff, near[2] = {width[0] / 800, width[1] / 800};
-        int first = (int)floorf((-MARGIN - fmaxf(left[0], left[1])) / fmaxf(r->width, 1));
-        int last =
-            (int)ceilf((SCREEN_WIDTH + MARGIN - fminf(left[0], left[1])) / fmaxf(r->width, 1));
-        for (int i = SDL_max(first, -64); i < SDL_min(last, 64); i++) {
-            int tile = r->tile[i < 0 ? 0 : i ? 2 : 1];
-            if (tile < 0 || tile >= TILES)
+        for (int j = strips; j-- > 0;) {
+            GroundEdge far = ground_edge(p, begin + (end - begin) * (j + 1) / strips);
+            GroundEdge near = ground_edge(p, begin + (end - begin) * j / strips);
+            if (near.y <= far.y) // Seen from below
                 continue;
-            float top = tile * TILE_HEIGHT;
-            quad(
-                place(left[0] + i * width[0], y, near[0], 0, top + v[0], shade),
-                place(left[0] + (i + 1) * width[0], y, near[0], TILE_WIDTH, top + v[0], shade),
-                place(left[1] + i * width[1], y + 1, near[1], 0, top + v[1], shade),
-                place(left[1] + (i + 1) * width[1], y + 1, near[1], TILE_WIDTH, top + v[1], shade));
+            float left = fminf(near.left, far.left), right = fmaxf(near.left, far.left);
+            int first = (int)floorf((-MARGIN - right) / far.width);
+            int last = (int)ceilf((SCREEN_WIDTH + MARGIN - left) / far.width);
+            for (int k = SDL_max(first, -64); k < SDL_min(last, 64); k++) {
+                int tile = p->tile[k < 0 ? 0 : k ? 2 : 1];
+                if (tile < 0 || tile >= TILES)
+                    continue;
+                quad(ground_corner(&far, tile, k, 0), ground_corner(&far, tile, k, 1),
+                     ground_corner(&near, tile, k, 0), ground_corner(&near, tile, k, 1));
+            }
         }
     }
 }
@@ -519,21 +575,28 @@ void stereo_palette(const uint8_t new_palette[768])
     memcpy(palette, new_palette, sizeof palette);
 }
 
-static void color_pictures(void)
+/* Fill a texture up to a part of its height. */
+static void color(int unit, GLuint framebuffer, GLuint id, float part)
 {
-    float part = (float)SDL_min(scene.picture_rows, ATLAS_SIZE) / ATLAS_SIZE;
-    glBindFramebuffer(GL_FRAMEBUFFER, color_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glViewport(0, 0, ATLAS_SIZE, ATLAS_SIZE);
-    glUseProgram(color_program);
+    glUseProgram(id);
     quad((Vertex){-1, -1, 0, 0, 0, 1}, (Vertex){1, -1, 1, 0, 0, 1},
          (Vertex){-1, 2 * part - 1, 0, part, 0, 1}, (Vertex){1, 2 * part - 1, 1, part, 0, 1});
     bind();
     glDrawArrays(GL_TRIANGLES, 0, count);
     count = 0;
-    glActiveTexture(GL_TEXTURE0 + COLORS);
-    glBindTexture(GL_TEXTURE_2D, textures[COLORS - ATLAS]);
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D, textures[unit - ATLAS]);
     glGenerateMipmap(GL_TEXTURE_2D);
     glActiveTexture(GL_TEXTURE0);
+}
+
+static void color_all(void)
+{
+    float part = (float)SDL_min(scene.picture_rows, ATLAS_SIZE) / ATLAS_SIZE;
+    color(COLORS, color_framebuffers[0], color_program, part);
+    color(GROUND_COLORS, color_framebuffers[1], tile_program, 1);
     colors_known = true;
 }
 
@@ -543,7 +606,7 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
     if (!resize(t, width, height))
         return;
     if (race && !colors_known)
-        color_pictures();
+        color_all();
     glBindFramebuffer(GL_FRAMEBUFFER, t->framebuffer);
     if (!race) {
         display_draw(width, height);
@@ -566,13 +629,12 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
         const Layer *l = &scene.layers[i];
         if (i && (l->kind == LAYER_PICTURE) != (l[-1].kind == LAYER_PICTURE))
             flush(l->kind == LAYER_PICTURE ? ATLAS : PICTURES);
-        add_layer(l);
-        if (l->kind == LAYER_GROUND) {
-            // The drawn rows stay below, for tiles that are missing.
+        if (l->kind == LAYER_GROUND && scene.piece_count) {
             flush(ATLAS);
             add_ground();
             flush(TILE_ATLAS);
-        }
+        } else
+            add_layer(l);
     }
     flush(scene.count && scene.layers[scene.count - 1].kind == LAYER_PICTURE ? PICTURES : ATLAS);
     glDisable(GL_SCISSOR_TEST);
