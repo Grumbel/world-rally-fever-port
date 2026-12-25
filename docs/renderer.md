@@ -33,18 +33,7 @@ All of it uses one palette of 256 colors.
 A script rebuilt the ground of a running race from the table at `64ea8`
 and the tiles alone, and it looks the same as in the game.
 
-## Files
-
-| File | Content |
-| --- | --- |
-| `BACK/BLOXxy.RAW` | 32 bytes header, palette, 16 ground tiles of 640×32 |
-| `BACK/SKYxyAPn.RAW` | Sky layer with 320×100 or 320×200 pixels, same header |
-| `MAP/LEVELxy.*` | Track, curves and positions of the objects |
-| `OBJS/OBJSxy.MAW` | Pictures of the objects |
-| `TEXT/TEXTxy.MAW` | Textures of walls, not decoded yet |
-| `DATA/*.MAW`, `*.256` | Cars, drivers, tires, engines |
-
-`x` is the cup and `y` the stage.
+The pictures come from the files in [asset formats](assets.md).
 
 ## Layers
 

@@ -83,6 +83,18 @@ unchanged. These options help with tests:
 - `--run CREDITS/CREDITS.EXE` runs a single program.
 - `WRF_TRACE=1` prints programs, files and music.
 
+## Assets
+
+```sh
+nix run .#assets -- --png --wav
+```
+
+This extracts the files of the CD to `local/assets`. `--png` converts 1801
+pictures and `--wav` the music, which takes 650 MB. [Asset
+formats](docs/assets.md) describes the files.
+
+## Reference
+
 `nix run .#dosbox` runs the game in DOSBox-X for comparison.
 
 [How it works](docs/emulation.md) describes the programs and the

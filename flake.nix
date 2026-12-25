@@ -25,7 +25,7 @@
         });
 
       checks = forLinux (system: {
-        inherit (self.packages.${system}) wrf extract dosbox;
+        inherit (self.packages.${system}) wrf extract assets dosbox;
       });
 
       packages = forLinux (system:
@@ -70,6 +70,12 @@
             runtimeInputs = [ pkgs.coreutils pkgs.innoextract ];
             runtimeEnv.reference = ./tools/reference.sha256;
             text = builtins.readFile ./tools/extract.sh;
+          };
+
+          assets = pkgs.writeShellApplication {
+            name = "wrf-assets";
+            runtimeInputs = [ pkgs.python3 ];
+            text = ''exec python3 ${./tools/assets.py} "$@"'';
           };
 
           default = wrf;
