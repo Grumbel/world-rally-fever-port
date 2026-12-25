@@ -95,7 +95,9 @@ when the game draws an item and computes the place without rounding:
   pictures have other colors or are shadows.
 - **Effects**: the same with zero as the clear color.
 - **Walls, fences, banners**: textures (`391ed`) on four corners. Those for
-  upright edges are stored by columns, from below.
+  upright edges are stored by columns, from below. The game goes through
+  them in even steps instead of perspective, and curved lines in the
+  textures make up for that. Strips of 3 pixels do the same here.
 
 The pictures collect in an atlas. The GPU gives it the colors of the
 palette and makes smaller versions, which keep distant objects calm. If the

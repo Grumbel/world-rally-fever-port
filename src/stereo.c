@@ -344,39 +344,69 @@ static float ground_nearness(float y)
     return used(row) ? rows[row].width / 800.0f : screen_nearness;
 }
 
-/* The picture as the game placed it, in perspective, above the crest */
-static void add_picture(const Layer *l)
+static Corner between(const Corner *a, const Corner *b, float t)
 {
-    static const int around[] = {0, 1, 3, 2};
+    return (Corner){a->x + (b->x - a->x) * t, a->y + (b->y - a->y) * t,
+                    a->nearness + (b->nearness - a->nearness) * t, a->u + (b->u - a->u) * t,
+                    a->v + (b->v - a->v) * t};
+}
+
+/* A part of a picture, above the crest. The corners go around it. Texels
+   are even along each side, and across if the sides have weights in the ratio
+   of their lengths. */
+static void add_piece(const Layer *l, const Corner c[4], const float weight[4])
+{
     Vertex v[5];
     int n = 0;
     float limit = l->limit;
     if (limit >= SCREEN_HEIGHT - 1) // Not behind a crest
         limit = SCREEN_HEIGHT + MARGIN;
     for (int i = 0; i < 4; i++) {
-        const Corner *a = &l->corners[around[i]], *b = &l->corners[around[(i + 1) & 3]];
-        float t[2] = {0, 1};
-        if (a->y > limit && b->y > limit)
-            continue;
-        if (a->y > limit)
-            t[0] = (limit - a->y) / (b->y - a->y);
-        if (b->y > limit)
-            t[1] = (limit - a->y) / (b->y - a->y);
-        // The start of each edge, and the end if the next one is cut
-        for (int j = 0; j <= (t[1] < 1) && n < 5; j++) {
-            // Nearness is linear on the screen, and so is a texel times nearness.
-            float near = a->nearness + (b->nearness - a->nearness) * t[j];
-            float u = a->u * a->nearness + (b->u * b->nearness - a->u * a->nearness) * t[j];
-            float w = a->v * a->nearness + (b->v * b->nearness - a->v * a->nearness) * t[j];
-            v[n] = place(a->x + (b->x - a->x) * t[j], a->y + (b->y - a->y) * t[j], near,
-                         l->u + u / near, l->v + w / near, 0);
-            v[n++].distance = 1 / near;
+        const Corner *a = &c[i], *b = &c[(i + 1) & 3];
+        float wa = weight[i], wb = weight[(i + 1) & 3];
+        if (a->y <= limit) {
+            v[n] = place(a->x, a->y, a->nearness, l->u + a->u, l->v + a->v, 0);
+            v[n++].distance = 1 / wa;
+        }
+        if ((a->y > limit) != (b->y > limit) && n < 5) {
+            float t = (limit - a->y) / (b->y - a->y), w = wa + (wb - wa) * t;
+            Corner cut = between(a, b, t), texel = between(a, b, t * wb / w);
+            v[n] = place(cut.x, cut.y, cut.nearness, l->u + texel.u, l->v + texel.v, 0);
+            v[n++].distance = 1 / w;
         }
     }
     for (int i = 2; i < n && count + 3 <= MAX_VERTICES; i++) {
         vertices[count++] = v[0];
         vertices[count++] = v[i - 1];
         vertices[count++] = v[i];
+    }
+}
+
+/* Walls have two parallel edges, upright or level. Between them the game
+   goes through the texture in even steps, and in even steps along each
+   column or row. This is no perspective, but the textures are drawn for it.
+   Narrow strips come close to it. */
+static void add_picture(const Layer *l)
+{
+    const Corner *c = l->corners;
+    bool upright = c[0].x == c[2].x && c[1].x == c[3].x;
+    bool level = c[0].y == c[1].y && c[2].y == c[3].y;
+    float size = upright ? c[1].x - c[0].x : c[2].y - c[0].y;
+    int strips = upright && level ? 1 : (int)SDL_clamp(fabsf(size) / 3, 1, 64);
+    for (int i = 0; i < strips; i++) {
+        Corner p[4]; // Two on each parallel edge
+        float weight[4];
+        for (int j = 0; j < 4; j++) {
+            float t = (float)(i + j / 2) / strips;
+            bool far = j == 1 || j == 2;
+            p[j] = upright ? between(&c[far ? 2 : 0], &c[far ? 3 : 1], t)
+                           : between(&c[far ? 1 : 0], &c[far ? 3 : 2], t);
+        }
+        for (int j = 0; j < 4; j++) {
+            const Corner *other = &p[j ^ 1];
+            weight[j] = fmaxf(fabsf(upright ? other->y - p[j].y : other->x - p[j].x), 0.01f);
+        }
+        add_piece(l, p, weight);
     }
 }
 
