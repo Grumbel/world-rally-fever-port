@@ -26,6 +26,9 @@ nix run . -- "/path/to/World Rally Fever"
 
 - `--menu` skips the logos and the intro. Esc skips the intro, but not the
   first two logos. In the main menu it quits.
+- F1 pauses the game and opens a menu with [saved states](#saved-states),
+  the picture and the volume. On a gamepad it is the guide button or a press
+  on the right stick.
 - Press Alt+Enter to toggle fullscreen.
 - `--gles2` uses OpenGL ES 2.0 instead of OpenGL 3.3.
 - The controls are listed in [key bindings](docs/keybindings.md).
@@ -38,6 +41,20 @@ another location.
 The original settings play effects with 8 bits at 22 kHz. On the first
 start the host changes them to a Sound Blaster 16 at 44 kHz. Your own
 choice in **Setup** stays.
+
+## Saved states
+
+A state keeps the whole game at any moment, also in the middle of a race.
+There are eight slots. Choose one in the menu (F1), which shows its picture.
+F5 saves to that slot at once and replaces what is there, F9 loads it.
+
+States are `state-1.wrf` to `state-8.wrf` in the directory for changes, with
+3 to 4 MB each. `--load-state FILE` starts with one. High scores and the
+choices in **Setup** are files of the game and stay as they are. A later
+version of the host may refuse old states.
+
+The menu keeps its settings in `settings.txt` there. Options on the command
+line go first.
 
 ## 3D
 
@@ -84,6 +101,7 @@ unchanged. These options help with tests:
 - `--replay FILE` plays input, see `tests/lose.txt` for the format. It also
   ignores a connected gamepad, which would end a `--demo`.
 - `--demo 32` shows a race: cup 0 to 3 and stage 0 to 3.
+- `--save-state MS FILE` saves a state, `--load-state FILE` continues it.
 - `--run CREDITS/CREDITS.EXE` runs a single program.
 - `WRF_TRACE=1` prints programs, files and music.
 

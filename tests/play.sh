@@ -27,7 +27,11 @@ scene() {
 pids=()
 scene logos "4000 8000 11000" & pids+=($!)
 scene france "2500 9000 14000" --demo 02 & pids+=($!)
-scene new-york "2500 9000 14000" --demo 32 & pids+=($!)
+{
+    scene new-york "2500 9000 14000" --demo 32 --save-state 7000 "$out/state.wrf" &&
+        # The same pictures again, from another program
+        scene loaded "9000 14000" --demo 02 --load-state "$out/state.wrf"
+} & pids+=($!)
 scene lose "5000 14000 19700 22000 27000" --menu --replay "$here/lose.txt" & pids+=($!)
 scene credits "1500 6000" --run CREDITS/CREDITS.EXE & pids+=($!)
 failed=0

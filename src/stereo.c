@@ -705,6 +705,14 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+void stereo_overlay(int eye, const void *pixels)
+{
+    const Target *t = &targets[eye > 0];
+    glBindFramebuffer(GL_FRAMEBUFFER, t->framebuffer);
+    display_overlay(pixels, t->width, t->height);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 /* A quad over the whole of clip space before the matrix, for one or two pictures */
 static void begin_show(const float matrix[16], bool anaglyph)
 {

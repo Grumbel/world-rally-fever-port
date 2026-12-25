@@ -520,6 +520,11 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
     }
 }
 
+bool capture_busy(const Capture *c)
+{
+    return c->drawing || c->blitting || c->separate;
+}
+
 void capture_program(Capture *c, Guest *g)
 {
     c->version = NULL;

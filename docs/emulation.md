@@ -43,6 +43,26 @@ matter for that:
   each picture of a car or effect. Translating those took longer than the
   rest of the game. The pixels are the same as those of the game.
 
+## Saved states
+
+`state.c` saves between two blocks of code, when the CPU has stopped:
+
+- The registers, and the pages of memory that are not empty
+- The part of `Guest` from `now` to `machine_end`, and that of `Sound` from
+  `dma` on. New fields of the machine belong there. The size of both is in
+  the file, so a state of another layout is refused.
+- Open files by path and position, waiting keys, and what `launcher.c` keeps
+  between the programs. A state can be loaded while any program runs.
+- The picture on the screen, for the menu
+
+The capture for 3D holds a part of the picture back while the game draws, so
+a request waits until it is done. Keys that are held or released since then
+are sent after loading. A loaded state gives the same pictures as the
+original run, which `tests/play.sh` checks.
+
+The menu pauses the guest at the end of a frame, after four more frames. A
+view that needs the capture has a scene by then.
+
 ## Faults of the original
 
 - `BOINK` and `SPLIT` install their timer handler four bytes early, at a

@@ -43,6 +43,16 @@ typedef struct {
     bool high_write, high_read;
 } Pit;
 
+/* What RALLY.EXE keeps in memory between the programs, see launcher.c. */
+enum { LAUNCHER_STATE = 219 };
+typedef struct {
+    unsigned part, demo, track;
+    uint8_t state[LAUNCHER_STATE];
+} Launcher;
+
+/* What the window asks of the guest. RESTART leads to the main menu. */
+typedef enum { NO_REQUEST, SAVE_STATE, LOAD_STATE, RESTART } Request;
+
 typedef struct Guest {
     uc_engine *cpu;
     uint8_t *mem;
@@ -52,19 +62,24 @@ typedef struct Guest {
     Screen *screen;
     Capture *capture; // May be null
     bool trace;
-
-    /* The guest has its own clock in nanoseconds. It advances with the code
-       that runs and jumps ahead while a program waits. Once per frame it
-       waits for the wall clock, unless the run is virtual. */
-    uint64_t now, next_event, next_frame;
     uint32_t speed; // Nanoseconds per 256 bytes of code
     bool virtual_clock;
     uint64_t wall_start, guest_start;
+    bool moved; // The host replaced code, and execution continues at resume.
+    bool serve; // The CPU stopped for a request.
 
+    Launcher launcher;
+    char program[128];
+
+    /* The rest of the machine up to its end is part of a saved state.
+
+       The guest has its own clock in nanoseconds. It advances with the code
+       that runs and jumps ahead while a program waits. Once per frame it
+       waits for the wall clock, unless the run is virtual. */
+    uint64_t now, next_event, next_frame;
     bool flat;
     uint32_t resume, last_block;
     uint32_t scaler; // Code that the host replaces, or zero
-    bool moved;      // The host did, and execution continues at resume.
     unsigned status_reads;
     uint8_t mode, scan, masks[2], ports[1024];
     uint8_t dac[768];
@@ -79,16 +94,19 @@ typedef struct Guest {
     Selector selectors[SELECTORS];
     DosBlock blocks[32];
     uint32_t heap;
+    char machine_end;
 
-    bool done, failed;
+    bool done, failed, restart;
     int result;
-    const char *program;
     SDL_AtomicInt racing;
 
     SDL_Mutex *lock;
     uint8_t keys[64]; // Scan codes for port 60h
     unsigned key_read, key_write;
-    SDL_AtomicInt quit;
+    bool down[128]; // Keys that the guest knows or will read as pressed
+    SDL_AtomicInt quit, paused, request, reply;
+    char request_path[1200], reply_text[256];
+    unsigned paused_frames;
 
     /* Called once per frame on the thread of the guest. */
     void (*frame)(struct Guest *guest, void *user);
@@ -103,6 +121,16 @@ int guest_run(Guest *g, const char *path);
 void guest_key(Guest *g, uint8_t scan);
 void guest_quit(Guest *g);
 void guest_stop(Guest *g, int result);
+/* Thread-safe. The guest shows a few more frames before it pauses, so that a
+   change of the view has a picture. */
+void guest_pause(Guest *g, bool paused);
+/* Thread-safe. The path is that of a saved state. Returns false if the guest
+   is busy with another request. */
+bool guest_request(Guest *g, Request request, const char *path);
+/* The result of a finished request, with a text that may be empty. */
+bool guest_reply(Guest *g, bool *ok, char text[256]);
+/* An engine for the memory, without a program */
+uc_err guest_open_cpu(Guest *g, bool flat);
 /* Host address of size bytes at a guest address, or a null pointer. */
 uint8_t *guest_pointer(Guest *g, const Regs *r, uint16_t segment, uint32_t offset, uint32_t size);
 void guest_request_irq(Guest *g, unsigned irq);

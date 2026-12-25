@@ -37,5 +37,8 @@ bool dos_int(struct Guest *g, Regs *r);
 void dos_close_all(Dos *dos);
 /* Read a whole file of drive C. The caller frees it. */
 uint8_t *dos_load(Dos *dos, const char *path, size_t *size);
+/* Open a file again that was open when a state was saved. */
+bool dos_reopen(const Dos *dos, DosFile *f, const char *path, uint32_t position);
+uint32_t dos_position(const DosFile *f);
 /* Create or replace a file in the directory for changes. */
 bool dos_store(Dos *dos, const char *path, const void *data, size_t size);

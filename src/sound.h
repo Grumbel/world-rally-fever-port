@@ -15,7 +15,11 @@ typedef struct {
     SDL_AudioDeviceID device;
     SDL_AudioStream *effects, *music;
     const uint8_t *mem;
+    const Cd *cd;
+    SDL_Mutex *lock;
+    float music_gain, effects_gain; // Chosen by the player
 
+    /* The rest is part of a saved state. */
     DmaChannel dma[8];
     bool flip[2];
 
@@ -27,8 +31,6 @@ typedef struct {
     uint32_t position; // In the DMA buffer in bytes
     uint64_t due;      // Next interrupt, or zero
 
-    const Cd *cd;
-    SDL_Mutex *lock;
     uint8_t cd_volume;
     bool cd_playing;
     uint32_t cd_start, cd_end;
@@ -39,6 +41,13 @@ typedef struct {
 bool sound_init(Sound *s, const uint8_t *mem);
 void sound_destroy(Sound *s);
 void sound_reset(Sound *s);
+/* Thread-safe. From 0 to 1. */
+void sound_gain(Sound *s, float music, float effects);
+void sound_pause(Sound *s, bool paused);
+/* The state from dma on, as bytes. Loading continues the music at its place. */
+enum { SOUND_STATE = sizeof(Sound) - offsetof(Sound, dma) };
+void sound_save(Sound *s, uint8_t out[SOUND_STATE]);
+void sound_load(Sound *s, const uint8_t in[SOUND_STATE], const Cd *cd, uint64_t now);
 bool sound_port(unsigned port);
 uint8_t sound_in(Sound *s, unsigned port);
 void sound_out(Sound *s, unsigned port, uint8_t value, uint64_t now);

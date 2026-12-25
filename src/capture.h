@@ -13,6 +13,8 @@ void capture_destroy(Capture *c);
 void capture_program(Capture *c, Guest *g);
 /* The guest is about to run the block of code at pc. */
 void capture_block(Capture *c, Guest *g, uint32_t pc);
+/* A part of the picture is not in the memory of the guest right now. */
+bool capture_busy(const Capture *c);
 /* The screen is about to be shown. */
 void capture_screen(Capture *c, const uint8_t *video);
 

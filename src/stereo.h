@@ -15,6 +15,8 @@ void stereo_palette(const uint8_t palette[768]);
    pixels of the game to the side of the eye. */
 enum { LEFT_EYE = -1, BOTH_EYES, RIGHT_EYE };
 void stereo_render(int eye, bool scene, float parallax, int width, int height);
+/* Draws 320x200 RGBA pixels over the picture of an eye. */
+void stereo_overlay(int eye, const void *pixels);
 /* Draws the picture of an eye as a screen in the room, see vr.h. */
 void stereo_screen(int eye, const float clip_from_seat[16]);
 /* The part of the window for the pictures: 4:3, or up to 21:9 if wide. A race

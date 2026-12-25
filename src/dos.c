@@ -185,6 +185,24 @@ void dos_close_all(Dos *dos)
         close_file(&dos->files[i]);
 }
 
+uint32_t dos_position(const DosFile *f)
+{
+    return f->kind == FILE_HOST ? lseek(f->fd, 0, SEEK_CUR) : f->position;
+}
+
+bool dos_reopen(const Dos *dos, DosFile *f, const char *path, uint32_t position)
+{
+    if (f->kind == FILE_CD) {
+        f->position = position;
+        return (f->cd = cd_find(dos->cd, path)) && !f->cd->directory;
+    }
+    if (f->kind != FILE_HOST)
+        return true;
+    strcpy(f->path, path);
+    f->fd = open_host(dos, path, &f->copied);
+    return f->fd >= 0 && lseek(f->fd, position, SEEK_SET) == position;
+}
+
 uint8_t *dos_load(Dos *dos, const char *path, size_t *size)
 {
     bool saved;

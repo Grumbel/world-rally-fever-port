@@ -13,7 +13,6 @@ enum {
     RESULT = RECORD + 11,
     SCORE = RECORD + 15,
     DEMO = RECORD + 19,
-    STATE_SIZE = RECORD + 27,
     DEMO_MAGIC = 0x12345678,
 };
 
@@ -46,100 +45,112 @@ int launcher_run(Guest *g, const LauncherOptions *options)
 {
     static const uint8_t demos[] = {ROLLING, HISCORE, BIGI};
     static const uint32_t tracks[] = {0x002, 0x003, 0x103};
-    unsigned demo = 0, track = 0;
-    uint8_t state[STATE_SIZE] = {0};
+    Launcher *l = &g->launcher; // Loading a state changes it while a program runs.
+    uint8_t *state = l->state;
+    *l = (Launcher){.part = QUIT};
     put32(state + RESULT, 1);
     g->mode = 0x13;
     if (options->program)
         return guest_run(g, options->program);
-    Part part = options->menu ? START : SETUP;
+    l->part = options->menu ? START : SETUP;
     if (options->demo >= 0) {
-        part = ROLLING;
+        l->part = ROLLING;
         put32(state + TRACK, ~(uint32_t)options->demo);
         put32(state + DEMO, DEMO_MAGIC);
     }
-    while (part != QUIT) {
-        if (part >= SDL_arraysize(programs)) {
-            fprintf(stderr, "The game asked for unknown part %d\n", part);
+    while (l->part != QUIT) {
+        if (l->part >= SDL_arraysize(programs)) {
+            fprintf(stderr, "The game asked for unknown part %u\n", l->part);
             return 1;
         }
-        bool fade = part == FADE || part == FADE_TO_SPLIT;
+        bool fade = l->part == FADE || l->part == FADE_TO_SPLIT;
         g->dos.drive = 2;
         g->dos.cwd[0][0] = 0;
         if (!fade)
-            memcpy(g->mem + STATE, state, sizeof state);
+            memcpy(g->mem + STATE, state, sizeof l->state);
         if (g->trace) {
             fprintf(stderr, "state");
-            for (unsigned i = RECORD; i < STATE_SIZE; i++)
+            for (unsigned i = RECORD; i < sizeof l->state; i++)
                 fprintf(stderr, " %02x", state[i]);
             fputc('\n', stderr);
         }
-        int code = guest_run(g, programs[part]);
+        int code = guest_run(g, programs[l->part]);
         if (code || SDL_GetAtomicInt(&g->quit))
             return code < 0 ? 1 : code;
+        if (g->restart) { // Like the option for the menu
+            g->restart = false;
+            sound_cd_stop(&g->sound, g->now);
+            memset(g->mem + VIDEO, 0, 0x10000);
+            g->mode = 0x13;
+            memset(state, 0, sizeof l->state);
+            put32(state + RESULT, 1);
+            l->part = START;
+            continue;
+        }
+        fade = l->part == FADE || l->part == FADE_TO_SPLIT; // A state may have been loaded.
         if (!fade)
-            memcpy(state, g->mem + STATE, sizeof state);
+            memcpy(state, g->mem + STATE, sizeof l->state);
         uint32_t result = get32(state + RESULT);
-        switch (part) {
+        switch (l->part) {
         case ROAD:
-            part = result == 6 ? SORT : result & 255;
+            l->part = result == 6 ? SORT : result & 255;
             break;
         case START:
-            part = result & 255;
-            if (part == SETUP)
+            l->part = result & 255;
+            if (l->part == SETUP)
                 put32(state + RESULT, 0);
-            else if (part == HISCORE) {
-                demo = 2;
+            else if (l->part == HISCORE) {
+                l->demo = 2;
                 put32(state + RESULT, 1);
-            } else if (part == BIGI) { // Nobody touched the menu.
-                part = demos[demo];
-                if (part == ROLLING) {
-                    put32(state + TRACK, ~tracks[track]);
+            } else if (l->part == BIGI) { // Nobody touched the menu.
+                l->part = demos[l->demo];
+                if (l->part == ROLLING) {
+                    put32(state + TRACK, ~tracks[l->track]);
                     put32(state + DEMO, DEMO_MAGIC);
-                    track = (track + 1) % SDL_arraysize(tracks);
+                    l->track = (l->track + 1) % SDL_arraysize(tracks);
                 }
-                if (part == HISCORE)
+                if (l->part == HISCORE)
                     put32(state + RESULT, 0);
-                demo = (demo + 1) % SDL_arraysize(demos);
+                l->demo = (l->demo + 1) % SDL_arraysize(demos);
             }
             break;
         case SETUP:
             if (options->setup)
                 options->setup(options->user);
-            part = result == 1 ? FADE_TO_SPLIT : START;
+            l->part = result == 1 ? FADE_TO_SPLIT : START;
             put32(state + RESULT, result != 1);
             break;
         case INTRO:
-            part = result == 0 ? BOINK : result == 1 ? START : QUIT;
+            l->part = result == 0 ? BOINK : result == 1 ? START : QUIT;
             break;
         case BOINK:
-            part = ROAD;
+            l->part = ROAD;
             break;
         case BIGI:
-            part = result < 2 ? START : QUIT;
+            l->part = result < 2 ? START : QUIT;
             break;
         case OVER:
-            part = result == 0 ? BOINK : result == 1 ? START : result == 2 ? CREDITS : QUIT;
+            l->part = result == 0 ? BOINK : result == 1 ? START : result == 2 ? CREDITS : QUIT;
             break;
         case SPLIT:
             put32(state + SCORE, 0xffffffff);
-            part = BIGI;
+            l->part = BIGI;
             break;
         case FADE_TO_SPLIT:
-            part = SPLIT;
+            l->part = SPLIT;
             memset(g->mem + VIDEO, 0, 0x10000); // FADE returns to text mode.
             g->mode = 0x13;
             break;
         case SORT:
-            part = OVER;
+            l->part = OVER;
             break;
         case HISCORE:
         case ROLLING:
-            part = START;
+            l->part = START;
             put32(state + RESULT, 1);
             break;
         default:
-            part = START;
+            l->part = START;
         }
     }
     return 0;

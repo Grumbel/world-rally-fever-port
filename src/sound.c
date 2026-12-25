@@ -31,6 +31,7 @@ bool sound_init(Sound *s, const uint8_t *mem)
 {
     s->mem = mem;
     s->cd_volume = 255;
+    s->music_gain = s->effects_gain = 1;
     s->lock = SDL_CreateMutex();
     sound_reset(s);
     s->device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
@@ -162,7 +163,10 @@ bool sound_tick(Sound *s, uint64_t now)
     return true;
 }
 
-static void reply(Sound *s, uint8_t value) { s->reply[s->reply_write++ % sizeof s->reply] = value; }
+static void reply(Sound *s, uint8_t value)
+{
+    s->reply[s->reply_write++ % sizeof s->reply] = value;
+}
 
 /* The game enables channels 0, 1 and 3 at once, but programs only one. Words
    go through a byte channel if no word channel is enabled. */
@@ -383,11 +387,62 @@ bool sound_cd_busy(Sound *s, uint64_t now)
     return s->cd_playing && cd_position(s, now) < s->cd_end;
 }
 
-uint32_t sound_cd_sector(Sound *s, uint64_t now) { return cd_position(s, now); }
+uint32_t sound_cd_sector(Sound *s, uint64_t now)
+{
+    return cd_position(s, now);
+}
+
+/* Without the lock, which play_cd takes while SDL holds that of the stream */
+static void apply_gain(Sound *s)
+{
+    if (s->music)
+        SDL_SetAudioStreamGain(s->music, s->cd_volume / 255.0f * s->music_gain);
+    if (s->effects)
+        SDL_SetAudioStreamGain(s->effects, s->effects_gain);
+}
 
 void sound_cd_volume(Sound *s, uint8_t volume)
 {
     s->cd_volume = volume;
+    apply_gain(s);
+}
+
+void sound_gain(Sound *s, float music, float effects)
+{
+    s->music_gain = music;
+    s->effects_gain = effects;
+    apply_gain(s);
+}
+
+void sound_pause(Sound *s, bool paused)
+{
+    if (s->device && paused)
+        SDL_PauseAudioDevice(s->device);
+    else if (s->device)
+        SDL_ResumeAudioDevice(s->device);
+}
+
+void sound_save(Sound *s, uint8_t out[SOUND_STATE])
+{
+    SDL_LockMutex(s->lock);
+    memcpy(out, s->dma, SOUND_STATE);
+    SDL_UnlockMutex(s->lock);
+}
+
+void sound_load(Sound *s, const uint8_t in[SOUND_STATE], const Cd *cd, uint64_t now)
+{
+    SDL_LockMutex(s->lock);
+    memcpy(s->dma, in, SOUND_STATE);
+    s->cd = cd;
+    // Never behind the end of the image, whatever the file says
+    s->cd_end = SDL_min(s->cd_end, cd->start[cd->tracks]);
+    s->cd_next = cd_position(s, now);
+    s->channel &= 7;
+    s->rate = SDL_clamp(s->rate, 4000, 48000);
+    SDL_UnlockMutex(s->lock);
     if (s->music)
-        SDL_SetAudioStreamGain(s->music, volume / 255.0f);
+        SDL_ClearAudioStream(s->music);
+    if (s->effects)
+        SDL_ClearAudioStream(s->effects);
+    apply_gain(s);
 }

@@ -3,6 +3,7 @@
 #include "bytes.h"
 #include "exe.h"
 #include "scaler.h"
+#include "state.h"
 #include <stdlib.h>
 
 /* 25.175 MHz with 800 by 449 pixels, 70.09 frames per second. The vertical
@@ -28,9 +29,36 @@ uint8_t *guest_pointer(Guest *g, const Regs *r, uint16_t segment, uint32_t offse
 void guest_key(Guest *g, uint8_t scan)
 {
     SDL_LockMutex(g->lock);
-    if (g->key_write - g->key_read < sizeof g->keys)
+    if (g->key_write - g->key_read < sizeof g->keys) {
         g->keys[g->key_write++ % sizeof g->keys] = scan;
+        g->down[scan & 127] = !(scan & 128);
+    }
     SDL_UnlockMutex(g->lock);
+}
+
+void guest_pause(Guest *g, bool paused)
+{
+    SDL_SetAtomicInt(&g->paused, paused);
+}
+
+bool guest_request(Guest *g, Request request, const char *path)
+{
+    if (SDL_GetAtomicInt(&g->request) || SDL_GetAtomicInt(&g->reply))
+        return false;
+    snprintf(g->request_path, sizeof g->request_path, "%s", path ? path : "");
+    SDL_SetAtomicInt(&g->request, request);
+    return true;
+}
+
+bool guest_reply(Guest *g, bool *ok, char text[256])
+{
+    int reply = SDL_GetAtomicInt(&g->reply);
+    if (!reply)
+        return false;
+    *ok = reply > 0;
+    memcpy(text, g->reply_text, sizeof g->reply_text);
+    SDL_SetAtomicInt(&g->reply, 0);
+    return true;
 }
 
 void guest_quit(Guest *g)
@@ -291,6 +319,20 @@ static void frame(Guest *g)
     }
     if (g->frame)
         g->frame(g, g->frame_user);
+    enum { FRAMES_BEFORE_PAUSE = 4 };
+    if (!SDL_GetAtomicInt(&g->paused))
+        g->paused_frames = 0;
+    else if (g->paused_frames < FRAMES_BEFORE_PAUSE)
+        g->paused_frames++;
+    else {
+        sound_pause(&g->sound, true);
+        while (SDL_GetAtomicInt(&g->paused) && !SDL_GetAtomicInt(&g->quit) &&
+               !SDL_GetAtomicInt(&g->request))
+            SDL_Delay(5);
+        sound_pause(&g->sound, false);
+        g->wall_start = SDL_GetTicksNS();
+        g->guest_start = g->now;
+    }
     pace(g);
 }
 
@@ -354,7 +396,13 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
     if (g->now < g->next_event)
         return;
     events(g);
-    if (g->vector >= 0) {
+    if (SDL_GetAtomicInt(&g->request) && !g->done) {
+        // The capture keeps a part of the picture for itself meanwhile.
+        g->serve = !g->capture || !capture_busy(g->capture);
+        if (!g->serve)
+            g->next_event = SDL_min(g->next_event, g->now + 1000);
+    }
+    if (g->vector >= 0 || g->serve) {
         g->resume = pc; // The guest has yet to run this block.
         uc_emu_stop(cpu);
     }
@@ -410,9 +458,9 @@ static void enter_interrupt(Guest *g)
     uc_reg_write_batch(g->cpu, ids, values, 3);
 }
 
-static uc_err start_cpu(Guest *g, const Program *p)
+uc_err guest_open_cpu(Guest *g, bool flat)
 {
-    uc_err e = uc_open(UC_ARCH_X86, p->flat ? UC_MODE_32 : UC_MODE_16, &g->cpu);
+    uc_err e = uc_open(UC_ARCH_X86, flat ? UC_MODE_32 : UC_MODE_16, &g->cpu);
     uc_hook hook;
     if (e)
         return e;
@@ -424,12 +472,18 @@ static uc_err start_cpu(Guest *g, const Program *p)
                          open_bus, g, RAM_SIZE, UINT32_MAX)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_BLOCK, block, g, 1, 0)))
         return e;
+    const uc_x86_mmr gdt = {.base = GDT, .limit = SELECTORS * 8 - 1};
+    return flat ? uc_reg_write(g->cpu, UC_X86_REG_GDTR, &gdt) : UC_ERR_OK;
+}
+
+static uc_err start_cpu(Guest *g, const Program *p)
+{
+    uc_err e = guest_open_cpu(g, p->flat);
+    if (e)
+        return e;
     uint32_t flags = 0x202, esp = p->esp;
     uint16_t cs = p->cs, ss = p->ss, data = DOS_START; // The PSP
     if (p->flat) {
-        uc_x86_mmr gdt = {.base = GDT, .limit = SELECTORS * 8 - 1};
-        if ((e = uc_reg_write(g->cpu, UC_X86_REG_GDTR, &gdt)))
-            return e;
         cs = 8;
         ss = data = 16;
     }
@@ -439,6 +493,34 @@ static uc_err start_cpu(Guest *g, const Program *p)
     return uc_reg_write_batch(g->cpu, ids, values, SDL_arraysize(ids));
 }
 
+/* The CPU stands still. */
+static uc_err serve(Guest *g)
+{
+    uc_err e = UC_ERR_OK;
+    Request request = SDL_GetAtomicInt(&g->request);
+    bool ok = true;
+    *g->reply_text = 0;
+    if (request == RESTART) {
+        g->restart = true;
+        guest_stop(g, 0);
+    } else if (request == SAVE_STATE)
+        ok = state_save(g, g->request_path);
+    else if ((ok = state_load(g, g->request_path, &e))) {
+        SDL_SetAtomicInt(&g->racing, !strcmp(g->program, "ROAD.EXE"));
+        if (g->capture)
+            capture_program(g->capture, g);
+        g->scaler = scaler_find(g);
+        g->paused_frames = 0;
+        g->wall_start = SDL_GetTicksNS();
+        g->guest_start = g->now;
+    }
+    if (!ok)
+        snprintf(g->reply_text, sizeof g->reply_text, "%s", SDL_GetError());
+    SDL_SetAtomicInt(&g->reply, ok ? 1 : -1);
+    SDL_SetAtomicInt(&g->request, NO_REQUEST);
+    return e;
+}
+
 int guest_run(Guest *g, const char *path)
 {
     size_t size;
@@ -446,7 +528,7 @@ int guest_run(Guest *g, const char *path)
     Program p = {0};
     const char *error = "Not found";
     uint16_t segment = DOS_START + 16;
-    g->program = path;
+    snprintf(g->program, sizeof g->program, "%s", path);
     SDL_SetAtomicInt(&g->racing, !strcmp(path, "ROAD.EXE"));
     // The video memory carries the state of the game between programs.
     memset(g->mem, 0, VIDEO);
@@ -493,7 +575,7 @@ int guest_run(Guest *g, const char *path)
     if (g->capture)
         capture_program(g->capture, g);
     g->scaler = scaler_find(g);
-    g->moved = false;
+    g->moved = g->serve = false;
     uc_err e = start_cpu(g, &p);
     g->resume = p.flat ? p.eip : p.cs * 16 + p.eip;
     while (!e && !g->done) {
@@ -504,16 +586,21 @@ int guest_run(Guest *g, const char *path)
             g->moved = false;
             continue;
         }
-        if (g->vector < 0) {
+        if (g->vector < 0 && !g->serve) {
             e = UC_ERR_EXCEPTION;
             break;
         }
-        enter_interrupt(g);
+        if (g->vector >= 0)
+            enter_interrupt(g);
+        if (g->serve) {
+            g->serve = false;
+            e = serve(g);
+        }
     }
     if (e) {
         uint32_t eip = 0;
         uc_reg_read(g->cpu, UC_X86_REG_EIP, &eip);
-        fprintf(stderr, "%s stopped at %08x: %s\n", path, eip, uc_strerror(e));
+        fprintf(stderr, "%s stopped at %08x: %s\n", g->program, eip, uc_strerror(e));
         g->failed = true;
     }
     uc_close(g->cpu);

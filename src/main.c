@@ -4,6 +4,7 @@
 #include "guest.h"
 #include "input.h"
 #include "launcher.h"
+#include "menu.h"
 #include "replay.h"
 #include "stereo.h"
 #include "vr.h"
@@ -34,15 +35,67 @@ typedef struct {
     SDL_GLContext gl;
     SDL_Gamepad *gamepad;
     int width, height;
-    bool es, headless, narrow;
-    View view;
+    bool es, headless;
+    Settings settings;
+    char settings_path[1100];
+    bool changed; // The settings differ from the file.
+    Menu menu;
+    Request request;
+    int request_slot; // Zero for a state from the command line
+    Snapshot save, load;
     bool in_vr;
     Vr *vr;
-    float depth; // Parallax of the horizon in pixels of the game
     const char *screenshot;
     int result;
     SDL_AtomicInt finished;
 } Host;
+
+/* Pixels of the game that the horizon moves by at a depth of 100% */
+static const float parallax = 3.15f;
+
+static float depth(const Host *h)
+{
+    return parallax * h->settings.depth / 100;
+}
+
+static void state_path(const Host *h, char path[1200])
+{
+    snprintf(path, 1200, "%s/state-%d.wrf", h->guest.dos.saves, h->settings.slot);
+}
+
+static bool ask(Host *h, Request request, int slot, const char *path)
+{
+    if (h->request || !guest_request(&h->guest, request, path))
+        return false;
+    h->request = request;
+    h->request_slot = slot;
+    return true;
+}
+
+/* Tell the player how a request ended. */
+static void reply(Host *h)
+{
+    bool ok;
+    char text[256], path[1200];
+    if (!guest_reply(&h->guest, &ok, text))
+        return;
+    const char *verb = h->request == SAVE_STATE ? "save" : "load";
+    if (!ok) {
+        fprintf(stderr, "Cannot %s the state: %s\n", verb, text);
+        if (h->headless) {
+            h->guest.failed = true;
+            guest_quit(&h->guest);
+        } else
+            menu_message(&h->menu, "Cannot %s: %.40s", verb, text);
+    } else if (!h->headless && h->request != RESTART && h->request_slot)
+        menu_message(&h->menu, "Slot %d %s", h->request_slot,
+                     h->request == SAVE_STATE ? "saved" : "loaded");
+    if (!h->headless) {
+        state_path(h, path);
+        menu_look(&h->menu, path);
+    }
+    h->request = NO_REQUEST;
+}
 
 /* On the thread of the guest */
 static void frame(Guest *g, void *user)
@@ -55,6 +108,10 @@ static void frame(Guest *g, void *user)
     }
     for (SDL_Event e; replay_poll(&h->replay, ms, &e);)
         input_event(&h->input, &e);
+    if (h->save.path && ms >= h->save.ms && ask(h, SAVE_STATE, 0, h->save.path))
+        h->save.path = NULL;
+    if (h->headless)
+        reply(h);
     while (h->capture < h->capture_count && ms >= h->captures[h->capture].ms) {
         // This thread is the only one that writes the page.
         if (!page_save(&h->screen.page, h->captures[h->capture].path)) {
@@ -107,11 +164,141 @@ static void gamepad_device(Host *h, const SDL_Event *e)
 
 static const char *const view_names[VIEWS] = {"original", "native", "side-by-side", "anaglyph"};
 
+/* Put the settings into effect. */
+static void apply(Host *h)
+{
+    const Settings *s = &h->settings;
+    if (s->fullscreen != !!(SDL_GetWindowFlags(h->window) & SDL_WINDOW_FULLSCREEN))
+        SDL_SetWindowFullscreen(h->window, s->fullscreen);
+    // The menu can turn a view on while the game stands still.
+    capture_enable(h->guest.capture, h->vr || s->view || h->menu.open);
+    sound_gain(&h->guest.sound, (float)s->music / LOUDEST, (float)s->effects / LOUDEST);
+}
+
+/* Replays are tests, which should not depend on settings or change them. */
+static void save_settings(Host *h)
+{
+    if (h->changed && !h->replayed && !settings_save(&h->settings, h->settings_path))
+        perror(h->settings_path);
+    h->changed = false;
+}
+
+static void show_menu(Host *h, bool open)
+{
+    char path[1200];
+    state_path(h, path);
+    if (open) {
+        input_release(&h->input);
+        menu_open(&h->menu);
+        menu_look(&h->menu, path);
+    } else {
+        h->menu.open = false;
+        save_settings(h);
+    }
+    guest_pause(&h->guest, open);
+    apply(h);
+}
+
+static void act(Host *h, MenuAction action)
+{
+    char path[1200];
+    state_path(h, path);
+    switch (action) {
+    case MENU_NOTHING:
+        return;
+    case MENU_CHANGED:
+        h->changed = true;
+        menu_look(&h->menu, path);
+        apply(h);
+        return;
+    case MENU_CENTER:
+        if (h->vr)
+            vr_recenter(h->vr);
+        break;
+    case MENU_SAVE:
+    case MENU_LOAD:
+        if (!ask(h, action == MENU_SAVE ? SAVE_STATE : LOAD_STATE, h->settings.slot, path))
+            return;
+        break;
+    case MENU_MAIN:
+        if (!ask(h, RESTART, 0, NULL))
+            return;
+        break;
+    case MENU_QUIT:
+        guest_quit(&h->guest);
+        break;
+    case MENU_CLOSE:
+        break;
+    }
+    if (h->menu.open)
+        show_menu(h, false);
+}
+
+/* Keys of the host. Returns false for those of the game. */
+static bool host_event(Host *h, const SDL_Event *e)
+{
+    if (e->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+        e->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+        h->settings.fullscreen = e->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+        return true;
+    }
+    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+        (e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE ||
+         e->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)) {
+        show_menu(h, !h->menu.open);
+        return true;
+    }
+    if (e->type != SDL_EVENT_KEY_DOWN)
+        return false;
+    char path[1200];
+    switch (e->key.scancode) {
+    case SDL_SCANCODE_RETURN:
+        if (!(e->key.mod & SDL_KMOD_ALT))
+            return false;
+        if (!e->key.repeat) {
+            h->settings.fullscreen = !h->settings.fullscreen;
+            act(h, MENU_CHANGED);
+        }
+        return true;
+    case SDL_SCANCODE_F1:
+        if (!e->key.repeat)
+            show_menu(h, !h->menu.open);
+        return true;
+    case SDL_SCANCODE_F5:
+        if (!e->key.repeat)
+            act(h, MENU_SAVE);
+        return true;
+    case SDL_SCANCODE_F9:
+        state_path(h, path);
+        if (e->key.repeat)
+            return true;
+        if (SDL_GetPathInfo(path, NULL))
+            act(h, MENU_LOAD);
+        else
+            menu_message(&h->menu, "Slot %d is empty", h->settings.slot);
+        return true;
+    case SDL_SCANCODE_F11:
+        if (!h->vr)
+            return false;
+        vr_recenter(h->vr);
+        return true;
+    case SDL_SCANCODE_F12:
+        if (!e->key.repeat) {
+            h->settings.view = (h->settings.view + 1) % VIEWS;
+            act(h, MENU_CHANGED);
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* Draw the latest page or scene into the window. */
 static void draw(Host *h, const Page *page, int width, int height)
 {
     static Scene scene;
-    View view = h->view;
+    View view = h->settings.view;
+    const void *overlay = menu_paint(&h->menu);
     bool fresh = false, race = view && capture_take(h->guest.capture, &scene, &fresh);
     display_upload(page);
     stereo_palette(page->palette);
@@ -119,13 +306,18 @@ static void draw(Host *h, const Page *page, int width, int height)
         stereo_upload(&scene);
     if (!view) {
         display_draw(width, height);
+        if (overlay)
+            display_overlay(overlay, width, height);
         return;
     }
-    SDL_Rect box = stereo_box(width, height, !h->narrow);
+    SDL_Rect box = stereo_box(width, height, h->settings.wide);
     bool stereo = view != VIEW_NATIVE;
-    for (int eye = stereo ? LEFT_EYE : BOTH_EYES; eye <= stereo; eye += 2)
-        stereo_render(eye, race, h->depth, box.w, box.h);
-    stereo_show(view, !h->narrow, width, height);
+    for (int eye = stereo ? LEFT_EYE : BOTH_EYES; eye <= stereo; eye += 2) {
+        stereo_render(eye, race, depth(h), box.w, box.h);
+        if (overlay)
+            stereo_overlay(eye, overlay);
+    }
+    stereo_show(view, h->settings.wide, width, height);
 }
 
 static void draw_screen(void *user, int eye, const float clip_from_seat[16])
@@ -142,20 +334,27 @@ static void draw_vr(Host *h, const Page *page, bool turned, int width, int heigh
     bool fresh = false, race = capture_take(h->guest.capture, &scene, &fresh);
     if (fresh)
         stereo_upload(&scene);
+    static bool had_overlay;
+    const void *overlay = menu_paint(&h->menu);
     // The head moves more often than the game draws.
-    if (fresh || turned) {
+    if (fresh || turned || overlay || had_overlay) {
         display_upload(page);
         stereo_palette(page->palette);
-        for (int eye = LEFT_EYE; eye <= RIGHT_EYE; eye += 2)
-            stereo_render(eye, race, h->depth, WIDTH, HEIGHT);
+        for (int eye = LEFT_EYE; eye <= RIGHT_EYE; eye += 2) {
+            stereo_render(eye, race, depth(h), WIDTH, HEIGHT);
+            if (overlay)
+                stereo_overlay(eye, overlay);
+        }
     }
+    had_overlay = overlay;
     switch (vr_frame(h->vr, draw_screen, h)) {
     case VR_LOST:
         fprintf(stderr, "VR: %s\n", SDL_GetError());
         vr_destroy(h->vr);
         h->vr = NULL;
+        h->menu.headset = false;
         SDL_GL_SetSwapInterval(1);
-        capture_enable(h->guest.capture, h->view);
+        apply(h);
         return;
     case VR_IDLE:
         SDL_Delay(10);
@@ -177,21 +376,14 @@ static void window_loop(Host *h)
             gamepad_device(h, &e);
             if (e.type == SDL_EVENT_QUIT)
                 guest_quit(&h->guest);
-            else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_RETURN &&
-                     e.key.mod & SDL_KMOD_ALT) {
-                if (!e.key.repeat)
-                    SDL_SetWindowFullscreen(
-                        h->window, !(SDL_GetWindowFlags(h->window) & SDL_WINDOW_FULLSCREEN));
-            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12) {
-                if (!e.key.repeat)
-                    h->view = (h->view + 1) % VIEWS;
-                capture_enable(h->guest.capture, h->vr || h->view);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F11 &&
-                       h->vr) {
-                vr_recenter(h->vr);
-            } else if (!h->replayed)
+            else if (host_event(h, &e))
+                continue;
+            else if (h->menu.open)
+                act(h, menu_event(&h->menu, &e));
+            else if (!h->replayed)
                 input_event(&h->input, &e);
         }
+        reply(h);
         SDL_LockMutex(h->screen.lock);
         bool fresh = shown != h->screen.serial;
         if (fresh) {
@@ -208,6 +400,7 @@ static void window_loop(Host *h)
         if (!fresh && !h->vr)
             SDL_Delay(1);
     }
+    save_settings(h);
     if (h->screenshot) {
         if (h->vr)
             vr_mirror(h->vr, width, height);
@@ -230,7 +423,7 @@ static void bind_gamepad(void *user)
     free(config);
 }
 
-static int run(Host *h, const char *root, const char *saves)
+static int run(Host *h, const char *root, const char *saves, const Settings *given)
 {
     Guest *g = &h->guest;
     char cue[1100];
@@ -251,10 +444,20 @@ static int run(Host *h, const char *root, const char *saves)
         perror(g->dos.saves);
         return 1;
     }
+    h->settings = settings_default;
+    snprintf(h->settings_path, sizeof h->settings_path, "%s/settings.txt", g->dos.saves);
+    if (!h->replayed)
+        settings_load(&h->settings, h->settings_path);
+    if (given->view >= 0)
+        h->settings.view = given->view;
+    if (given->depth >= 0)
+        h->settings.depth = given->depth;
+    if (given->wide >= 0)
+        h->settings.wide = given->wide;
     if (h->headless) // Nobody would read the event of a signal.
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (!SDL_Init(h->headless ? SDL_INIT_AUDIO : SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
-        (!h->headless && !open_window(h))) {
+        (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings)))) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
@@ -270,7 +473,7 @@ static int run(Host *h, const char *root, const char *saves)
     h->input.guest = g;
     h->options.setup = bind_gamepad;
     h->options.user = h;
-    if ((!h->headless || h->view) && !(g->capture = capture_create()))
+    if ((!h->headless || h->settings.view) && !(g->capture = capture_create()))
         return 1;
     if (h->in_vr && !h->headless && !(h->vr = vr_create(h->window))) {
         fprintf(stderr, "VR: %s\n", SDL_GetError());
@@ -278,8 +481,9 @@ static int run(Host *h, const char *root, const char *saves)
     }
     if (h->vr) // The headset sets the pace.
         SDL_GL_SetSwapInterval(0);
+    h->menu.headset = h->vr;
     if (g->capture)
-        capture_enable(g->capture, h->vr || h->view);
+        capture_enable(g->capture, h->vr || h->settings.view);
     if (!h->screen.lock || !guest_init(g)) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
@@ -295,6 +499,11 @@ static int run(Host *h, const char *root, const char *saves)
     }
     input_bind(&h->input, config, size);
     free(config);
+
+    if (!h->headless)
+        apply(h);
+    if (h->load.path)
+        ask(h, LOAD_STATE, 0, h->load.path);
 
     SDL_Thread *thread = SDL_CreateThread(guest_thread, "guest", h);
     if (!thread) {
@@ -313,10 +522,10 @@ int main(int argc, char **argv)
     h.cd.fd = -1;
     h.options.demo = -1;
     h.width = 960;
-    h.depth = 3.15f;
     h.height = 720;
     h.guest.trace = getenv("WRF_TRACE") != NULL;
     const char *saves = NULL;
+    Settings given = {.view = -1, .depth = -1, .wide = -1};
     static const char usage[] =
         "Usage: wrf [OPTIONS] [GAME_DIRECTORY]\n"
         "Run World Rally Fever from a GOG installation (default: local/World Rally Fever).\n"
@@ -327,12 +536,15 @@ int main(int argc, char **argv)
         "  --narrow            Keep races at 4:3 in a wide window\n"
         "  --vr                Show the game on a screen in an OpenXR headset\n"
         "  --saves DIR         Keep changes here instead of wrf-saves in the game\n"
+        "  --load-state FILE   Continue from a saved state\n"
         "  --menu              Skip the logos and the intro\n"
         "Tests:\n"
         "  --run PROGRAM       Run one program of the game, such as CREDITS/CREDITS.EXE\n"
         "  --demo TRACK        Show a race, from 00 to 33: cup and stage\n"
         "  --headless          No window\n"
         "  --virtual-clock     Run as fast as possible, always with the same result\n"
+        "  --save-state MS FILE\n"
+        "                      Save a state at this time\n"
         "  --replay FILE       Read input from a file\n"
         "  --snapshot MS PNG   Save the original picture. The last one exits.\n"
         "  --screenshot PNG    Save the window on exit\n";
@@ -349,7 +561,7 @@ int main(int argc, char **argv)
         else if (!strcmp(arg, "--gles2"))
             h.es = true;
         else if (!strcmp(arg, "--narrow"))
-            h.narrow = true;
+            given.wide = false;
         else if (!strcmp(arg, "--vr"))
             h.in_vr = true;
         else if (!strcmp(arg, "--menu"))
@@ -368,17 +580,23 @@ int main(int argc, char **argv)
                 view++;
             if (view == VIEWS)
                 goto invalid;
-            h.view = view;
+            given.view = view;
         } else if (!strcmp(arg, "--depth") && i + 1 < argc) {
-            int percent;
-            if (sscanf(argv[++i], "%d%c", &percent, &extra) != 1 || percent < 0 || percent > 1000)
+            if (sscanf(argv[++i], "%d%c", &given.depth, &extra) != 1 || given.depth < 0 ||
+                given.depth > MAX_DEPTH)
                 goto invalid;
-            h.depth *= percent / 100.0f;
         } else if (!strcmp(arg, "--virtual-clock"))
             h.guest.virtual_clock = true;
         else if (!strcmp(arg, "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d%c", &h.width, &h.height, &extra) != 2 || h.width < 160 ||
                 h.height < 120 || h.width > 16384 || h.height > 16384)
+                goto invalid;
+        } else if (!strcmp(arg, "--load-state") && i + 1 < argc)
+            h.load.path = argv[++i];
+        else if (!strcmp(arg, "--save-state") && i + 2 < argc) {
+            h.save.ms = strtoull(argv[++i], &end, 10);
+            h.save.path = argv[++i];
+            if (*end)
                 goto invalid;
         } else if (!strcmp(arg, "--saves") && i + 1 < argc)
             saves = argv[++i];
@@ -399,12 +617,13 @@ int main(int argc, char **argv)
     }
     if (argc - i > 1)
         goto invalid;
-    int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", saves);
+    int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", saves, &given);
     guest_destroy(&h.guest);
     if (h.guest.capture)
         capture_destroy(h.guest.capture);
     if (h.gl) {
         vr_destroy(h.vr);
+        menu_quit(&h.menu);
         stereo_quit();
         display_quit();
         SDL_GL_DestroyContext(h.gl);
