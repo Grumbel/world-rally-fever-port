@@ -110,6 +110,32 @@ static int open_host(const Dos *dos, const char *path, bool *saved)
     return fd;
 }
 
+static bool write_all(int fd, const uint8_t *data, size_t size)
+{
+    for (size_t done = 0; done < size;) {
+        ssize_t n = write(fd, data + done, size - done);
+        if (n <= 0)
+            return false;
+        done += n;
+    }
+    return true;
+}
+
+bool dos_save(const Dos *dos, const char *path, const uint8_t *data, size_t size)
+{
+    int fd = create(dos, path);
+    if (fd < 0)
+        return false;
+    bool ok = write_all(fd, data, size);
+    return !close(fd) && ok;
+}
+
+bool dos_saved(const Dos *dos, const char *path)
+{
+    char host[2048];
+    return find_host(dos->saves, path, host, sizeof host);
+}
+
 static bool is_directory(const Dos *dos, int drive, const char *path)
 {
     if (!*path)
@@ -123,17 +149,6 @@ static bool is_directory(const Dos *dos, int drive, const char *path)
     return (find_host(dos->root, path, host, sizeof host) ||
             find_host(dos->saves, path, host, sizeof host)) &&
            !stat(host, &info) && S_ISDIR(info.st_mode);
-}
-
-static bool write_all(int fd, const uint8_t *data, size_t size)
-{
-    for (size_t done = 0; done < size;) {
-        ssize_t n = write(fd, data + done, size - done);
-        if (n <= 0)
-            return false;
-        done += n;
-    }
-    return true;
 }
 
 /* Changes go to a copy in the save directory. */

@@ -88,7 +88,12 @@ static unsigned sample_bytes(const Sound *s)
     return (s->wide ? 2 : 1) * (s->stereo ? 2 : 1);
 }
 
-/* Queue the block that the card would fetch until the next interrupt. */
+static bool constant(const uint8_t *data, uint32_t size)
+{
+    return size <= 4 || !memcmp(data, data + 4, size - 4);
+}
+
+/* Queue the block that the card has fetched since the last interrupt. */
 static void queue_block(Sound *s)
 {
     const DmaChannel *d = &s->dma[s->channel];
@@ -120,8 +125,16 @@ static void queue_block(Sound *s)
     while (left) {
         s->position %= size;
         uint32_t part = SDL_min(left, size - s->position);
-        if (s->effects)
-            SDL_PutAudioStreamData(s->effects, s->mem + base + s->position, part);
+        const uint8_t *data = s->mem + base + s->position;
+        if (s->effects && constant(data, part)) {
+            // The game starts the card before it has mixed anything. The
+            // lowest level in the buffer would be a loud thump.
+            uint8_t silence[1024];
+            memset(silence, s->wide || s->sign ? 0 : 0x80, sizeof silence);
+            for (uint32_t i = 0; i < part; i += sizeof silence)
+                SDL_PutAudioStreamData(s->effects, silence, SDL_min(part - i, sizeof silence));
+        } else if (s->effects)
+            SDL_PutAudioStreamData(s->effects, data, part);
         s->position += part;
         left -= part;
     }
@@ -132,16 +145,16 @@ static void start(Sound *s, uint64_t now)
     s->playing = true;
     s->position = 0;
     s->due = now + s->block * SDL_NS_PER_SECOND / s->rate;
-    queue_block(s);
 }
 
 bool sound_tick(Sound *s, uint64_t now)
 {
     if (!s->due || now < s->due)
         return false;
+    if (s->playing)
+        queue_block(s);
     if (s->repeat && s->playing) {
         s->due += s->block * SDL_NS_PER_SECOND / s->rate;
-        queue_block(s);
     } else {
         s->playing = false;
         s->due = 0;
@@ -150,6 +163,17 @@ bool sound_tick(Sound *s, uint64_t now)
 }
 
 static void reply(Sound *s, uint8_t value) { s->reply[s->reply_write++ % sizeof s->reply] = value; }
+
+/* The game enables channels 0, 1 and 3 at once, but programs only one. Words
+   go through a byte channel if no word channel is enabled. */
+static unsigned pick_channel(const Sound *s)
+{
+    static const uint8_t order[] = {5, 6, 7, 1, 0, 3};
+    for (unsigned i = s->wide ? 0 : 3; i < sizeof order; i++)
+        if (s->mixer[0x81] >> order[i] & 1 && s->dma[order[i]].count)
+            return order[i];
+    return 1;
+}
 
 static void execute(Sound *s, uint64_t now)
 {
@@ -161,13 +185,7 @@ static void execute(Sound *s, uint64_t now)
         s->stereo = a[0] & 0x20;
         s->repeat = c & 4;
         s->block = (get16(a + 1) + 1) / (s->stereo ? 2 : 1);
-        uint8_t channels = s->mixer[0x81];
-        s->channel = s->wide && channels & 0xe0 ? (channels & 0x20   ? 5
-                                                   : channels & 0x40 ? 6
-                                                                     : 7)
-                     : channels & 1             ? 0
-                     : channels & 8             ? 3
-                                                : 1;
+        s->channel = pick_channel(s);
         start(s, now);
         return;
     }

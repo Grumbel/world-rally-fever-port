@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+#include "bytes.h"
 #include "display.h"
 #include "guest.h"
 #include "input.h"
@@ -8,6 +9,9 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+
+/* Sound cards in SETUP.CFG */
+enum { SB_PRO = 0x21, SB_16 = 0x22 };
 
 typedef struct {
     uint64_t ms;
@@ -181,6 +185,13 @@ static int run(Host *h, const char *root, const char *saves)
     }
     size_t size = 0;
     uint8_t *config = dos_load(&g->dos, "SETUP/SETUP.CFG", &size);
+    // The game comes set up for 8 bits at 22 kHz. Start with the best sound,
+    // until the player saves another choice.
+    if (config && size >= 8 && config[1] == SB_PRO && !dos_saved(&g->dos, "SETUP/SETUP.CFG")) {
+        config[1] = SB_16;
+        put16(config + 6, 44100);
+        dos_save(&g->dos, "SETUP/SETUP.CFG", config, size);
+    }
     input_bind(&h->input, config, size);
     free(config);
 

@@ -28,6 +28,10 @@ typedef struct {
     char last[128]; // File opened most recently, with its drive
 } Dos;
 
+/* Replace a file on drive C. The original stays as it is. */
+bool dos_save(const Dos *dos, const char *path, const uint8_t *data, size_t size);
+bool dos_saved(const Dos *dos, const char *path);
+
 struct Guest;
 bool dos_int(struct Guest *g, Regs *r);
 void dos_close_all(Dos *dos);
