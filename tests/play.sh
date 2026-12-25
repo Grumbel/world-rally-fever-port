@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# Play fixed scenes on the virtual clock and compare the pictures.
+# play.sh [--update] WRF GAME
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+update=
+if [ "${1-}" = --update ]; then update=1; shift; fi
+wrf=$(realpath "$1") game=$(realpath "$2")
+out=$(mktemp -d)
+export SDL_AUDIO_DRIVER=dummy
+
+# scene NAME "TIMES IN MS" OPTIONS...
+scene() {
+    local name=$1 times=$2 t snapshots=()
+    shift 2
+    for t in $times; do snapshots+=(--snapshot "$t" "$out/$name-$t.png"); done
+    timeout -s KILL 90 "$wrf" --headless --virtual-clock --saves "$out/$name" \
+        "${snapshots[@]}" "$@" "$game" > "$out/$name.log" 2>&1 ||
+        { echo "$name failed:"; cat "$out/$name.log"; return 1; }
+}
+
+pids=()
+scene logos "4000 8000 11000" & pids+=($!)
+scene france "2500 9000 14000" --demo 02 & pids+=($!)
+scene new-york "2500 9000 14000" --demo 32 & pids+=($!)
+scene lose "5000 14000 19700 22000 27000" --menu --replay "$here/lose.txt" & pids+=($!)
+scene credits "1500 6000" --run CREDITS/CREDITS.EXE & pids+=($!)
+failed=0
+for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+[ "$failed" = 0 ] || { echo "Output is in $out"; exit 1; }
+
+cd "$out"
+for f in *.png; do
+    echo "$(magick "$f" -depth 8 rgb:- | sha256sum | cut -d' ' -f1)  $f"
+done > pictures.sha256
+if [ -n "$update" ]; then
+    cp pictures.sha256 "$here/play.sha256"
+    echo "Updated from $out; look at the pictures there."
+elif diff "$here/play.sha256" pictures.sha256; then
+    echo "All $(wc -l < pictures.sha256) pictures match."
+else
+    echo "Pictures differ, see $out"
+    exit 1
+fi

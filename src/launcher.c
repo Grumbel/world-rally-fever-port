@@ -9,7 +9,7 @@ enum {
     DRIVERS = 8,
     DRIVER_SIZE = 24,
     RECORD = DRIVERS * DRIVER_SIZE,
-    TRACK = RECORD + 7, // Inverted country and stage
+    TRACK = RECORD + 7, // Inverted cup and stage
     RESULT = RECORD + 11,
     SCORE = RECORD + 15,
     DEMO = RECORD + 19,

@@ -15,11 +15,19 @@ $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(BUILD)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
+$(BUILD)/unit: ../tests/unit.c $(filter-out $(BUILD)/main.o,$(OBJECTS))
+	$(CC) $(ALL_CFLAGS) -I. $(LDFLAGS) -o $@ $^ $(LIBS)
+
+check: $(BUILD)/unit
+	$<
+
 install: $(BUILD)/wrf
 	install -Dm755 $< $(PREFIX)/bin/wrf
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: install clean
+all: $(BUILD)/wrf
+
+.PHONY: all check install clean
 -include $(OBJECTS:.o=.d)

@@ -24,6 +24,10 @@
           };
         });
 
+      checks = forLinux (system: {
+        inherit (self.packages.${system}) wrf extract dosbox;
+      });
+
       packages = forLinux (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -36,12 +40,17 @@
           wrf = pkgs.stdenv.mkDerivation {
             pname = "wrf";
             version = "0.1.0";
-            src = ./src;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [ ./src ./tests/unit.c ];
+            };
+            sourceRoot = "source/src";
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.sdl3 pkgs.libepoxy unicorn ];
             makeFlags = [ "PREFIX=$(out)" ];
             enableParallelBuilding = true;
+            doCheck = true;
             meta.mainProgram = "wrf";
           };
 
