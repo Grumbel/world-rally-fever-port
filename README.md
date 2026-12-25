@@ -61,6 +61,10 @@ SteamVR, set `SDL_VIDEO_DRIVER=x11`.
 
 `--depth 50` halves the 3D effect.
 
+In a wide window, up to 21:9, all of them except `original` show more of the
+race at the sides, with the gauges at the edges. `--narrow` keeps races at 4:3.
+Menus, the intro and the headset are always 4:3.
+
 ## Development
 
 ```sh

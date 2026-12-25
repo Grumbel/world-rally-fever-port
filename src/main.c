@@ -34,7 +34,7 @@ typedef struct {
     SDL_GLContext gl;
     SDL_Gamepad *gamepad;
     int width, height;
-    bool es, headless;
+    bool es, headless, narrow;
     View view;
     bool in_vr;
     Vr *vr;
@@ -121,11 +121,11 @@ static void draw(Host *h, const Page *page, int width, int height)
         display_draw(width, height);
         return;
     }
-    SDL_Rect box = display_box(width, height);
+    SDL_Rect box = stereo_box(width, height, !h->narrow);
     bool stereo = view != VIEW_NATIVE;
     for (int eye = stereo ? LEFT_EYE : BOTH_EYES; eye <= stereo; eye += 2)
         stereo_render(eye, race, h->depth, box.w, box.h);
-    stereo_show(view, width, height);
+    stereo_show(view, !h->narrow, width, height);
 }
 
 static void draw_screen(void *user, int eye, const float clip_from_seat[16])
@@ -324,6 +324,7 @@ int main(int argc, char **argv)
         "  --gles2             Use OpenGL ES 2.0 instead of OpenGL 3.3\n"
         "  --view VIEW         Show races as original, native, side-by-side or anaglyph\n"
         "  --depth PERCENT     Strength of the 3D effect (default: 100)\n"
+        "  --narrow            Keep races at 4:3 in a wide window\n"
         "  --vr                Show the game on a screen in an OpenXR headset\n"
         "  --saves DIR         Keep changes here instead of wrf-saves in the game\n"
         "  --menu              Skip the logos and the intro\n"
@@ -347,6 +348,8 @@ int main(int argc, char **argv)
             h.headless = true;
         else if (!strcmp(arg, "--gles2"))
             h.es = true;
+        else if (!strcmp(arg, "--narrow"))
+            h.narrow = true;
         else if (!strcmp(arg, "--vr"))
             h.in_vr = true;
         else if (!strcmp(arg, "--menu"))

@@ -107,6 +107,25 @@ Compared in three races, every pixel of cars, effects and walls that the
 game drew was in the picture at that place (99.99%). Roadside objects
 reached 90% to 97%, since the prepared sizes are a few pixels off.
 
+## Widescreen
+
+A wide window shows more at the sides. The middle stays the same picture.
+
+- **Sky**: both layers repeat after 320 pixels, so the captured picture
+  continues at its own other side.
+- **Ground**: more columns of the outer tiles.
+- **Items beside the screen**: the game goes through all items and computes
+  their places, but draws nothing outside of 320 pixels. `picture_outside`
+  takes them unless a hill hides them.
+- **Items next to the camera**: the game leaves out those closer than 54
+  units (`77960`), which are beside its screen, but not beside a wide one.
+  `add_beside` reads them from the lists of the segments (`77a28`), from the
+  one at the camera to four behind it. Walls are cut off at a distance of 16.
+- **Display**: parts that touch each other form a group. A group within 120
+  pixels of a side moves to the edge, the others stay in the middle.
+
+The headset still shows 4:3.
+
 ## Headset
 
 `vr.c` shows the two pictures on a flat screen that stays in place in the

@@ -34,18 +34,25 @@ static uint8_t palette[768];
 static bool colors_known;
 static Target targets[2];
 static Scene scene;
-enum { MARGIN = 32 }; // Outside of the picture, which the tilt brings into view
+enum { MARGIN = 64 }; // Outside of the picture, which the tilt brings into view
 static Vertex vertices[MAX_VERTICES];
 static int count;
 
+/* Gauges near a side of the screen move with it. A cell has -1 for the left,
+   0 for the middle, 1 for the right or EMPTY. */
+enum { EMPTY = 2, CELL = 8, COLUMNS = SCREEN_WIDTH / CELL, LINES = SCREEN_HEIGHT / CELL };
+static int8_t sides[LINES][COLUMNS];
+static float extra; // Pixels of the game to the left and right of its screen
+
 static const char vertex[] =
+    "uniform float extra;\n"
     "INPUT vec2 position;\n"
     "INPUT vec4 texel;\n"
     "OUTPUT vec3 at;\n"
     "void main()\n"
     "{\n"
     "    at = texel.xyz;\n"
-    "    gl_Position = vec4(position.x / 160.0 - 1.0,\n"
+    "    gl_Position = vec4((position.x - 160.0) / (160.0 + extra),\n"
     "                       1.0 - position.y / 100.0, 0.0, 1.0) * texel.w;\n"
     "}\n";
 
@@ -290,9 +297,46 @@ void stereo_quit(void)
     glDeleteProgram(show_program);
 }
 
+/* Find groups of cells that touch each other, and the side of each group. */
+static void find_sides(const uint8_t *display)
+{
+    enum { UNKNOWN = 3, NEAR_SIDE = 15 };
+    int16_t stack[LINES * COLUMNS], group[LINES * COLUMNS];
+    for (int i = 0; i < LINES * COLUMNS; i++) {
+        bool used = false;
+        for (int y = 0; y < CELL && !used; y++)
+            for (int x = 0; x < CELL && !used; x++)
+                used = display[(i / COLUMNS * CELL + y) * SCREEN_WIDTH + i % COLUMNS * CELL + x] !=
+                       CLEAR;
+        sides[i / COLUMNS][i % COLUMNS] = used ? UNKNOWN : EMPTY;
+    }
+    for (int i = 0; i < LINES * COLUMNS; i++) {
+        if (sides[i / COLUMNS][i % COLUMNS] != UNKNOWN)
+            continue;
+        int count = 0, waiting = 1, left = COLUMNS, right = 0;
+        stack[0] = i;
+        sides[i / COLUMNS][i % COLUMNS] = 0;
+        while (waiting) {
+            int cell = group[count++] = stack[--waiting], x = cell % COLUMNS, y = cell / COLUMNS;
+            left = SDL_min(left, x);
+            right = SDL_max(right, x);
+            for (int v = SDL_max(y - 1, 0); v <= SDL_min(y + 1, LINES - 1); v++)
+                for (int u = SDL_max(x - 1, 0); u <= SDL_min(x + 1, COLUMNS - 1); u++)
+                    if (sides[v][u] == UNKNOWN) {
+                        sides[v][u] = 0;
+                        stack[waiting++] = v * COLUMNS + u;
+                    }
+        }
+        int side = right < NEAR_SIDE ? -1 : left >= COLUMNS - NEAR_SIDE ? 1 : 0;
+        while (count)
+            count--, sides[group[count] / COLUMNS][group[count] % COLUMNS] = side;
+    }
+}
+
 void stereo_upload(const Scene *s)
 {
     memcpy(&scene, s, offsetof(Scene, atlas));
+    find_sides(scene.display);
     // The display takes the rows behind the layers.
     int rows = SDL_min(scene.atlas_rows, ATLAS_SIZE - SCREEN_HEIGHT - 2);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -459,16 +503,16 @@ static void add_layer(const Layer *l)
     if (l->kind == LAYER_PICTURE)
         add_picture(l);
     else if (l->kind == LAYER_SKY) {
-        // Repeat the edge where the tilt or an eye shows more.
-        const float x[] = {x0 - MARGIN, x0, x1, x1 + MARGIN}, y[] = {y0 - MARGIN, y0, y1};
-        const float u[] = {u0 + 0.5f, u0 + 0.5f, u1 - 0.5f, u1 - 0.5f};
-        const float v[] = {v0 + 0.5f, v0 + 0.5f, v1};
-        for (int i = 0; i < 3; i++)
-            for (int j = 0; j < 2; j++)
-                quad(place(x[i], y[j], 0, u[i], v[j], 0),
-                     place(x[i + 1], y[j], 0, u[i + 1], v[j], 0),
-                     place(x[i], y[j + 1], 0, u[i], v[j + 1], 0),
-                     place(x[i + 1], y[j + 1], 0, u[i + 1], v[j + 1], 0));
+        // Both layers of the sky repeat after the width of the screen.
+        const float y[] = {y0 - MARGIN, y0, y1}, v[] = {v0 + 0.5f, v0 + 0.5f, v1};
+        int copies = (int)ceilf((extra + MARGIN) / SCREEN_WIDTH);
+        for (int i = -copies; i <= copies; i++)
+            for (int j = 0; j < 2; j++) {
+                float left = x0 + i * SCREEN_WIDTH, right = left + SCREEN_WIDTH;
+                quad(place(left, y[j], 0, u0, v[j], 0), place(right, y[j], 0, u1, v[j], 0),
+                     place(left, y[j + 1], 0, u0, v[j + 1], 0),
+                     place(right, y[j + 1], 0, u1, v[j + 1], 0));
+            }
     } else if (l->kind == LAYER_SHADOW || l->kind == LAYER_GROUND) {
         for (int i = 0; i < l->height; i++) {
             float n = ground_nearness(y0 + i);
@@ -521,7 +565,7 @@ static Vertex ground_corner(const GroundEdge *e, int tile, int column, int right
    behind a crest. */
 static void add_ground(void)
 {
-    static const float closest = 48; // Further down than the margin
+    static const float closest = 40; // Further down than the margin
     for (int i = scene.piece_count - 1; i >= 0; i--) {
         const GroundPiece *p = &scene.pieces[i];
         float begin = fmaxf(p->z, closest);
@@ -536,8 +580,8 @@ static void add_ground(void)
             if (near.y <= far.y) // Seen from below
                 continue;
             float left = fminf(near.left, far.left), right = fmaxf(near.left, far.left);
-            int first = (int)floorf((-MARGIN - right) / far.width);
-            int last = (int)ceilf((SCREEN_WIDTH + MARGIN - left) / far.width);
+            int first = (int)floorf((-MARGIN - extra - right) / far.width);
+            int last = (int)ceilf((SCREEN_WIDTH + MARGIN + extra - left) / far.width);
             for (int k = SDL_max(first, -64); k < SDL_min(last, 64); k++) {
                 int tile = p->tile[k < 0 ? 0 : k ? 2 : 1];
                 if (tile < 0 || tile >= TILES)
@@ -614,11 +658,16 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
         return;
     }
     shift = eye * parallax;
+    extra = fmaxf(120.0f * width / height - 160, 0); // 4:3 has none.
+    const GLuint programs[] = {picture_program, ground_program, program};
+    for (int i = 0; i < 3; i++) {
+        glUseProgram(programs[i]);
+        glUniform1f(glGetUniformLocation(programs[i], "extra"), extra);
+    }
     glViewport(0, 0, width, height);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    glUseProgram(program);
-    glUniform2f(scale_location, fmaxf(width / 320.0f, 1), fmaxf(height / 200.0f, 1));
+    glUniform2f(scale_location, fmaxf(width / (320 + 2 * extra), 1), fmaxf(height / 200.0f, 1));
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     // The game leaves out the first row and the last ones.
@@ -639,8 +688,18 @@ void stereo_render(int eye, bool race, float parallax, int width, int height)
     flush(scene.count && scene.layers[scene.count - 1].kind == LAYER_PICTURE ? PICTURES : ATLAS);
     glDisable(GL_SCISSOR_TEST);
     const float top = ATLAS_SIZE - SCREEN_HEIGHT;
-    quad((Vertex){0, 0, 0, top, 0, 1}, (Vertex){320, 0, 320, top, 0, 1},
-         (Vertex){0, 200, 0, ATLAS_SIZE, 0, 1}, (Vertex){320, 200, 320, ATLAS_SIZE, 0, 1});
+    for (int i = 0; i < LINES; i++)
+        for (int j = 0, end; j < COLUMNS; j = end) {
+            for (end = j; end < COLUMNS && sides[i][end] == sides[i][j]; end++)
+                ;
+            if (sides[i][j] == EMPTY) // Would show the edge of what moved away
+                continue;
+            float move = sides[i][j] * extra, left = j * CELL, right = end * CELL;
+            float y = i * CELL, v = top + y;
+            quad((Vertex){left + move, y, left, v, 0, 1}, (Vertex){right + move, y, right, v, 0, 1},
+                 (Vertex){left + move, y + CELL, left, v + CELL, 0, 1},
+                 (Vertex){right + move, y + CELL, right, v + CELL, 0, 1});
+        }
     flush(ATLAS);
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -696,7 +755,17 @@ void stereo_screen(int eye, const float clip_from_seat[16])
     end_show();
 }
 
-void stereo_show(View view, int width, int height)
+SDL_Rect stereo_box(int width, int height, bool wide)
+{
+    SDL_Rect box = display_box(width, height);
+    if (wide && box.w < width) {
+        box.w = SDL_min(width, height * 12 / 5);
+        box.x = (width - box.w) / 2;
+    }
+    return box;
+}
+
+void stereo_show(View view, bool wide, int width, int height)
 {
     glViewport(0, 0, width, height);
     glClearColor(0, 0, 0, 1);
@@ -706,7 +775,7 @@ void stereo_show(View view, int width, int height)
     bool pair = view == VIEW_SIDE_BY_SIDE;
     for (int i = 0; i <= pair; i++) {
         // Displays stretch each half to the full width.
-        SDL_Rect box = display_box(width, height);
+        SDL_Rect box = stereo_box(width, height, wide);
         if (pair)
             box.x = box.x / 2 + i * width / 2, box.w /= 2;
         glViewport(box.x, box.y, box.w, box.h);

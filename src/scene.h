@@ -65,7 +65,7 @@ typedef struct {
     GroundRow rows[SCREEN_HEIGHT];
     GroundPiece pieces[MAX_PIECES]; // From the camera on
     int piece_count;
-    float side, pitch;      // Of the camera, and height per unit of depth
+    float side, height, pitch;      // Of the camera, and height per unit of depth
     float bends[MAX_BENDS]; // Shift of the road for each unit of depth from NEAREST on
     int bend_count;
     float cosine, sine;             // Of the tilt, times the scale of 250 / 256

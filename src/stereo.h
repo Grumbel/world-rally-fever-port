@@ -17,5 +17,8 @@ enum { LEFT_EYE = -1, BOTH_EYES, RIGHT_EYE };
 void stereo_render(int eye, bool scene, float parallax, int width, int height);
 /* Draws the picture of an eye as a screen in the room, see vr.h. */
 void stereo_screen(int eye, const float clip_from_seat[16]);
+/* The part of the window for the pictures: 4:3, or up to 21:9 if wide. A race
+   shows more at the sides there, everything else stays in the middle. */
+SDL_Rect stereo_box(int width, int height, bool wide);
 /* Shows the pictures in the window. */
-void stereo_show(View view, int width, int height);
+void stereo_show(View view, bool wide, int width, int height);

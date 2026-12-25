@@ -33,7 +33,7 @@ typedef struct {
 typedef struct {
     const char *program;
     Mark marks[18];
-    uint32_t rows, pieces, tiles, cosine, sine, border, quads, corners;
+    uint32_t rows, pieces, items, tiles, cosine, sine, border, quads, corners;
     uint32_t objects, walls; // Distance of the code from that in ROLLING.EXE
 } Version;
 
@@ -59,6 +59,7 @@ typedef struct {
          {blit + 0x58952, DISPLAY_END}},                                                           \
         ground + 0x634b1,                                                                          \
         ground + 0x6316b,                                                                          \
+        frame + 0x77917,                                                                           \
         ground + 0x6350a,                                                                          \
         blit + 0x587d8,                                                                            \
         blit + 0x58800,                                                                            \
@@ -133,7 +134,9 @@ static Layer *add(Capture *c, LayerKind kind, SDL_Rect r)
             memset(out - 1, CLEAR, r.w + 2);
         else {
             memcpy(out, c->target + (r.y + y) * SCREEN_WIDTH + r.x, r.w);
-            out[-1] = out[r.w] = CLEAR;
+            // The sky repeats after the width of the screen.
+            out[-1] = kind == LAYER_SKY ? out[r.w - 1] : CLEAR;
+            out[r.w] = kind == LAYER_SKY ? out[0] : CLEAR;
         }
     }
     c->shelf_x += r.w + 2;
@@ -249,10 +252,11 @@ static void end_item(Capture *c, const Guest *g)
     Scene *s = c->building;
     SDL_Rect r = drawn(c);
     Layer picture = {.kind = LAYER_PICTURE};
-    bool found = r.w > 0 && picture_find(&c->pictures, s, g, c->item, &picture);
+    bool found = r.w > 0 ? picture_find(&c->pictures, s, g, c->item, &picture)
+                         : picture_outside(&c->pictures, s, g, c->item, &picture);
     bool named = found && picture_named(c->item);
-    if (found && !named)
-        found = agrees(&picture, r);
+    if (found && !named && r.w > 0)
+        found = agrees(&picture, r) || picture_reaches_out(&picture);
     Layer *l = found && !named ? NULL : add(c, LAYER_ITEM, r);
     if (l)
         find_depth(c, g, l);
@@ -301,6 +305,7 @@ static void read_pieces(Capture *c, const Guest *g)
         limit <= NEAREST || limit > MAX_BENDS)
         return;
     s->side = (int32_t)get32(g->mem + side);
+    s->height = (int32_t)get32(g->mem + height);
     s->pitch = (int32_t)get32(g->mem + pitch) / 65536.0f;
     // One more piece behind, which the tilt brings into view
     uint32_t at = start == begin ? end - SEGMENT : start - SEGMENT;
@@ -322,6 +327,41 @@ static void read_pieces(Capture *c, const Guest *g)
         for (int j = i - n; j <= i + n; j++)
             sum += (int16_t)get16(g->mem + bends + 2 * j);
         s->bends[i] = (float)sum / (2 * n + 1);
+    }
+}
+
+/* The game leaves out what is closer than its screen can show at the sides.
+   A wider picture needs it. The lists of items belong to track segments. */
+static void add_beside(Capture *c, const Guest *g)
+{
+    enum { SEGMENT = 14, ITEM = 8, CLOSEST = 0x36, BEHIND = 4, MAX_ITEMS = 256 };
+    Scene *s = c->building;
+    uint32_t code = c->version->pieces, table = data(g, c->version->items);
+    if (!s->piece_count || !table)
+        return;
+    uint32_t start = get32(g->mem + data(g, code + 0x35)), begin = data(g, code + 0x6a);
+    uint32_t end = get32(g->mem + data(g, code + 0x63));
+    if (begin >= end || end >= RAM_SIZE || start < begin || start >= end)
+        return;
+    int segments = (end - begin) / SEGMENT, first = (start - begin) / SEGMENT;
+    for (int i = 0; i >= -BEHIND; i--) { // From back to front
+        int segment = ((first + i) % segments + segments) % segments;
+        uint32_t list = table + get16(g->mem + begin + segment * SEGMENT) * 4;
+        uint32_t at = list < RAM_SIZE - 4 ? get32(g->mem + list) : RAM_SIZE;
+        uint32_t count = 0;
+        while (count < MAX_ITEMS && at < RAM_SIZE - (count + 1) * ITEM &&
+               get16(g->mem + at + count * ITEM) != 0xffff)
+            count++;
+        while (count--) {
+            const uint8_t *p = g->mem + at + count * ITEM;
+            int z = (int)s->pieces[0].z + PIECE_LENGTH * (i + 1) + (int16_t)get16(p + 6);
+            const int16_t item[] = {get16(p), (int16_t)get16(p + 2) + s->side - 400,
+                                    (int16_t)get16(p + 4) + s->height, z};
+            Layer picture = {.kind = LAYER_PICTURE};
+            if (z < CLOSEST && s->count < MAX_LAYERS &&
+                picture_beside(&c->pictures, s, g, item, &picture))
+                s->layers[s->count++] = picture;
+        }
     }
 }
 
@@ -442,8 +482,10 @@ void capture_block(Capture *c, Guest *g, uint32_t pc)
             end(c, LAYER_SHADOW);
         break;
     case OVERLAY_BEGIN:
-        if (!c->drawing && !c->complete)
-            begin(c, OVERLAY_BEGIN, back);
+        if (c->drawing || c->complete)
+            return;
+        add_beside(c, g);
+        begin(c, OVERLAY_BEGIN, back);
         break;
     case OVERLAY_END:
         if (c->drawing != OVERLAY_BEGIN)
