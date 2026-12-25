@@ -1,0 +1,117 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+#pragma once
+#include "cd.h"
+#include "dos.h"
+#include "regs.h"
+#include "screen.h"
+#include "sound.h"
+#include <SDL3/SDL.h>
+#include <unicorn/unicorn.h>
+
+/* The programs are linked at 64 KiB. They move up by IMAGE_DELTA, which
+   leaves the first megabyte to DOS and the video memory. */
+enum {
+    RAM_SIZE = 0x3000000,
+    DOS_START = 0x1000, // Paragraphs
+    DOS_END = 0x9f00,
+    VIDEO = 0xa0000,
+    GDT = 0xf0000,
+    STUBS = 0xf8000,
+    IMAGE_DELTA = 0x1000000,
+    HEAP = 0x2000000,
+    HEAP_SIZE = RAM_SIZE - HEAP,
+    SELECTORS = 64,
+};
+
+typedef struct {
+    uint32_t base, limit;
+    uint16_t rights;
+    bool used;
+} Selector;
+
+typedef struct {
+    uint16_t start, size; // Paragraphs
+    uint16_t selector;
+} DosBlock;
+
+typedef struct {
+    uint64_t start, due; // Guest time, due is zero without an interrupt
+    uint32_t count;
+    uint16_t latch;
+    uint8_t mode, low;
+    bool high_write, high_read;
+} Pit;
+
+typedef struct Guest {
+    uc_engine *cpu;
+    uint8_t *mem;
+    Dos dos;
+    Cd *cd;
+    Sound sound;
+    Screen *screen;
+    bool trace;
+
+    /* The guest has its own clock in nanoseconds. It advances with the code
+       that runs and jumps ahead while a program waits. Once per frame it
+       waits for the wall clock, unless the run is virtual. */
+    uint64_t now, next_event, next_frame;
+    uint32_t speed; // Nanoseconds per 256 bytes of code
+    bool virtual_clock;
+    uint64_t wall_start, guest_start, busy_since;
+
+    bool flat;
+    uint32_t resume, last_block;
+    unsigned status_reads;
+    uint8_t mode, scan, masks[2], ports[1024];
+    uint8_t dac[768];
+    unsigned dac_index, dac_read;
+    Pit pit;
+    unsigned irqs; // Requested
+    int vector;    // To enter, or -1
+    struct {
+        uint16_t selector;
+        uint32_t offset;
+    } vectors[256];
+    Selector selectors[SELECTORS];
+    DosBlock blocks[32];
+    uint32_t heap;
+
+    bool done, failed;
+    int result;
+    const char *program;
+
+    SDL_Mutex *lock;
+    uint8_t keys[64]; // Scan codes for port 60h
+    unsigned key_read, key_write;
+    SDL_AtomicInt quit;
+
+    /* Called once per frame on the thread of the guest. */
+    void (*frame)(struct Guest *guest, void *user);
+    void *frame_user;
+} Guest;
+
+bool guest_init(Guest *g);
+void guest_destroy(Guest *g);
+/* Run a program from drive C and return its exit code, or -1. */
+int guest_run(Guest *g, const char *path);
+/* Thread-safe. A set top bit releases the key. */
+void guest_key(Guest *g, uint8_t scan);
+void guest_quit(Guest *g);
+void guest_stop(Guest *g, int result);
+/* Host address of size bytes at a guest address, or a null pointer. */
+uint8_t *guest_pointer(Guest *g, const Regs *r, uint16_t segment, uint32_t offset, uint32_t size);
+void guest_request_irq(Guest *g, unsigned irq);
+
+/* dpmi.c */
+void dpmi_init(Guest *g);
+bool dpmi_int(Guest *g, Regs *r);
+uint32_t dpmi_base(const Guest *g, uint16_t selector);
+uint16_t dos_allocate(Guest *g, uint16_t paragraphs, uint16_t *largest);
+bool dos_release(Guest *g, uint16_t segment);
+/* Returns the largest possible size. The block changes only if it fits. */
+uint16_t dos_resize(Guest *g, uint16_t segment, uint16_t paragraphs);
+/* guest.c */
+bool guest_bios(Guest *g, unsigned num, Regs *r);
+/* mscdex.c */
+bool mscdex_int(Guest *g, Regs *r);
+bool mscdex_ioctl(Guest *g, uint8_t *buffer, uint32_t size);

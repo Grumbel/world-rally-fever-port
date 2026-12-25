@@ -1,0 +1,12 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+#pragma once
+#include "screen.h"
+
+/* Draws pages into the current OpenGL context, 3.3 core or ES 2.0. */
+bool display_init(bool es);
+void display_quit(void);
+void display_upload(const Page *page);
+/* The 4:3 picture as large as possible */
+SDL_Rect display_box(int width, int height);
+void display_draw(int width, int height);
+bool display_save(const char *path, int width, int height);
