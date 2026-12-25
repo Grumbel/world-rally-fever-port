@@ -47,10 +47,15 @@
             sourceRoot = "source/src";
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ pkgs.sdl3 pkgs.libepoxy unicorn ];
+            buildInputs = [ pkgs.sdl3 pkgs.libepoxy pkgs.openxr-loader pkgs.libx11 unicorn ];
             makeFlags = [ "PREFIX=$(out)" ];
             enableParallelBuilding = true;
             doCheck = true;
+            # OpenXR runtimes look for these by name.
+            postFixup = ''
+              patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
+                $out/bin/wrf
+            '';
             meta.mainProgram = "wrf";
           };
 

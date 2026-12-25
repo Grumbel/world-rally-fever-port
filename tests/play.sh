@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 # Play fixed scenes on the virtual clock and compare the pictures.
-# play.sh [--update] WRF GAME
+# play.sh [--update] WRF GAME [OPTION...]
+# The pictures stay the same with --view native, which takes races apart.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 update=
 if [ "${1-}" = --update ]; then update=1; shift; fi
 wrf=$(realpath "$1") game=$(realpath "$2")
+shift 2
+options=("$@")
 out=$(mktemp -d)
 export SDL_AUDIO_DRIVER=dummy
 
@@ -17,7 +20,7 @@ scene() {
     shift 2
     for t in $times; do snapshots+=(--snapshot "$t" "$out/$name-$t.png"); done
     timeout -s KILL 90 "$wrf" --headless --virtual-clock --saves "$out/$name" \
-        "${snapshots[@]}" "$@" "$game" > "$out/$name.log" 2>&1 ||
+        "${snapshots[@]}" "${options[@]}" "$@" "$game" > "$out/$name.log" 2>&1 ||
         { echo "$name failed:"; cat "$out/$name.log"; return 1; }
 }
 

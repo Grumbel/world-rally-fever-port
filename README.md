@@ -4,7 +4,8 @@ The Linux host runs the original programs of World Rally Fever in the
 Unicorn CPU emulator. C code handles the calls to DOS and the DOS
 extender, the timer, VGA and Sound Blaster hardware, and the CD with its
 music. SDL3 plays audio and handles the keyboard and gamepad. OpenGL 3.3
-or GLES2 shows the picture.
+or GLES2 shows the picture. Races can also appear in 3D and at the
+resolution of the window, on a monitor or in an OpenXR headset.
 
 ## Play
 
@@ -38,6 +39,28 @@ The original settings play effects with 8 bits at 22 kHz. On the first
 start the host changes them to a Sound Blaster 16 at 44 kHz. Your own
 choice in **Setup** stays.
 
+## 3D
+
+```sh
+nix run . -- --vr
+nix run . -- --view side-by-side
+```
+
+`--vr` shows the game on a virtual screen, 3.2 m wide and 3 m away, in an
+OpenXR headset. Races have depth behind the screen. Menus are flat. The
+runtime has to be active before the start. Press F11 to move the runtime's
+origin to where you look. With a runtime that lacks EGL support, such as
+SteamVR, set `SDL_VIDEO_DRIVER=x11`.
+
+`--view` selects the picture in the window, and F12 switches between them:
+
+- `original`: the 320×200 pixels of the game
+- `native`: races drawn at the resolution of the window
+- `side-by-side`: one half for each eye, for 3D displays
+- `anaglyph`: for red and cyan glasses
+
+`--depth 50` halves the 3D effect.
+
 ## Development
 
 ```sh
@@ -47,12 +70,15 @@ nix develop -c tests/play.sh src/build/wrf "local/World Rally Fever"
 ```
 
 `tests/play.sh` plays fixed scenes and compares pictures. It needs the
-game, so `nix flake check` leaves it out. These options help with tests:
+game, so `nix flake check` leaves it out. With `--view native` at the end
+it checks that taking races apart for 3D leaves the game's own pictures
+unchanged. These options help with tests:
 
 - `--headless --virtual-clock` runs without a window, as fast as possible.
   Every run gives the same pictures.
 - `--snapshot MS FILE.png` saves the original 320×200 pixels.
-- `--replay FILE` plays input, see `tests/lose.txt` for the format.
+- `--replay FILE` plays input, see `tests/lose.txt` for the format. It also
+  ignores a connected gamepad, which would end a `--demo`.
 - `--demo 32` shows a race: cup 0 to 3 and stage 0 to 3.
 - `--run CREDITS/CREDITS.EXE` runs a single program.
 - `WRF_TRACE=1` prints programs, files and music.

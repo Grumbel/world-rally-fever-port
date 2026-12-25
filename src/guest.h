@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 #pragma once
+#include "capture.h"
 #include "cd.h"
 #include "dos.h"
 #include "regs.h"
@@ -49,6 +50,7 @@ typedef struct Guest {
     Cd *cd;
     Sound sound;
     Screen *screen;
+    Capture *capture; // May be null
     bool trace;
 
     /* The guest has its own clock in nanoseconds. It advances with the code

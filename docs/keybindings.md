@@ -16,5 +16,7 @@ loses nothing by sending keys. It sends the keys chosen in **Setup**,
 | Leave a menu, skip the intro | Esc | Back |
 | Change a letter of the name | Left, Right | Left stick, D-pad |
 | Fullscreen | Alt+Enter | |
+| Next view: original, native, side by side, anaglyph | F12 | |
+| Center the virtual screen in a headset | F11 | |
 
 Buttons have the names of an Xbox controller.

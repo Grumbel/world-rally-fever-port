@@ -276,6 +276,8 @@ static void frame(Guest *g)
         return;
     }
     if (g->mode == 0x13) {
+        if (g->capture)
+            capture_screen(g->capture, g->mem + VIDEO);
         SDL_LockMutex(g->screen->lock);
         memcpy(g->screen->page.pixels, g->mem + VIDEO, SCREEN_PIXELS);
         memcpy(g->screen->page.palette, g->dac, sizeof g->dac);
@@ -337,6 +339,8 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
     if (pc == g->last_block && g->flat && waits(g->mem + pc, size) && g->next_event > g->now)
         g->now = g->next_event;
     g->last_block = pc;
+    if (g->capture)
+        capture_block(g->capture, g, pc);
     if (g->now < g->next_event)
         return;
     events(g);
@@ -474,6 +478,8 @@ int guest_run(Guest *g, const char *path)
     sound_reset(&g->sound);
     schedule(g);
 
+    if (g->capture)
+        capture_program(g->capture, g);
     uc_err e = start_cpu(g, &p);
     g->resume = p.flat ? p.eip : p.cs * 16 + p.eip;
     while (!e && !g->done) {

@@ -1,0 +1,462 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+#include "capture.h"
+#include "bytes.h"
+#include "guest.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/* Places in the program. One thing is drawn between a BEGIN and its END. */
+typedef enum {
+    NOWHERE,
+    SKY_END,
+    ITEM_BEGIN,
+    ITEM_END,
+    GROUND_BEGIN,
+    GROUND_END, // The shadow of the player's car follows.
+    SHADOW_END,
+    OVERLAY_BEGIN,
+    OVERLAY_END,
+    BLIT_BEGIN,
+    BLIT_END,
+    DISPLAY_BEGIN,
+    DISPLAY_END,
+} Place;
+
+typedef struct {
+    uint32_t at;
+    Place place;
+} Mark;
+
+/* Addresses as linked. Data is found through the code that uses it. */
+typedef struct {
+    const char *program;
+    Mark marks[18];
+    uint32_t rows, tiles, cosine, sine, border, quads, corners;
+} Version;
+
+/* The marks share their distances within a source file of the game. */
+#define VERSION(name, frame, ground, blit, quad)                                                   \
+    {                                                                                              \
+        name,                                                                                      \
+        {{frame + 0x7467e, SKY_END},                                                               \
+         {frame + 0x7468f, GROUND_END},                                                            \
+         {frame + 0x74694, SHADOW_END},                                                            \
+         {frame + 0x746a0, OVERLAY_BEGIN},                                                         \
+         {frame + 0x746af, OVERLAY_END},                                                           \
+         {frame + 0x74be5, ITEM_BEGIN},                                                            \
+         {frame + 0x74c15, ITEM_END},                                                              \
+         {ground + 0x634b0, GROUND_BEGIN},                                                         \
+         {blit + 0x587c6, BLIT_BEGIN},                                                             \
+         {blit + 0x5827f, BLIT_END},                                                               \
+         {blit + 0x588c5, DISPLAY_BEGIN},                                                          \
+         {blit + 0x588e2, DISPLAY_END},                                                            \
+         {blit + 0x588fc, DISPLAY_BEGIN},                                                          \
+         {blit + 0x58919, DISPLAY_END},                                                            \
+         {blit + 0x58935, DISPLAY_BEGIN},                                                          \
+         {blit + 0x58952, DISPLAY_END}},                                                           \
+        ground + 0x634b1,                                                                          \
+        ground + 0x6350a,                                                                          \
+        blit + 0x587d8,                                                                            \
+        blit + 0x58800,                                                                            \
+        blit + 0x5889b,                                                                            \
+        quad + 0x38bb5,                                                                            \
+        quad + 0x38bbc,                                                                            \
+    }
+
+static const Version versions[] = {
+    VERSION("ROLLING.EXE", 0, 0, 0, 0),
+    VERSION("ROAD.EXE", 0x7c, 0x94, 0x50, 0x51),
+};
+
+enum { FIRST = IMAGE_DELTA + 0x10000, LAST = IMAGE_DELTA + 0x80000, BACK_BUFFER = 0x10665 };
+
+struct Capture {
+    uint8_t places[LAST - FIRST];
+    const Version *version;
+    Place drawing; // The BEGIN whose END is due
+    uint8_t *target;
+    bool separate; // The target is clear and its picture is in saved.
+    uint8_t saved[SCREEN_PIXELS];
+    int16_t item[4]; // Type, X, Y and Z
+    int shelf, shelf_x, shelf_height;
+    bool complete, blitting, valid;
+    uint8_t expected[SCREEN_PIXELS]; // On the screen after the race drew it
+    Scene *building, *shared;
+    bool fresh, tiles_known;
+    unsigned serial;
+    SDL_Mutex *lock;
+    SDL_AtomicInt wanted;
+};
+
+static uint32_t data(const Guest *g, uint32_t code)
+{
+    uint32_t at = get32(g->mem + IMAGE_DELTA + code);
+    return at < RAM_SIZE - 0x10000 ? at : 0;
+}
+
+static uint8_t *back_buffer(Guest *g)
+{
+    uint32_t at = get32(g->mem + IMAGE_DELTA + BACK_BUFFER);
+    return at >= FIRST && at < RAM_SIZE - SCREEN_PIXELS ? g->mem + at : NULL;
+}
+
+/* Put the picture into the atlas, with a clear edge for the filter. */
+static Layer *add(Capture *c, LayerKind kind, SDL_Rect r)
+{
+    Scene *s = c->building;
+    if (r.w <= 0 || r.h <= 0 || s->count == MAX_LAYERS)
+        return NULL;
+    if (c->shelf_x + r.w + 2 > ATLAS_SIZE) {
+        c->shelf += c->shelf_height;
+        c->shelf_x = c->shelf_height = 0;
+    }
+    if (c->shelf + r.h + 2 > ATLAS_SIZE)
+        return NULL;
+    Layer *l = &s->layers[s->count++];
+    *l = (Layer){kind, r.x, r.y, r.w, r.h, c->shelf_x + 1, c->shelf + 1, {0}};
+    for (int y = -1; y <= r.h; y++) {
+        uint8_t *out = s->atlas + (l->v + y) * ATLAS_SIZE + l->u;
+        if (y < 0 || y == r.h)
+            memset(out - 1, CLEAR, r.w + 2);
+        else {
+            memcpy(out, c->target + (r.y + y) * SCREEN_WIDTH + r.x, r.w);
+            out[-1] = out[r.w] = CLEAR;
+        }
+    }
+    c->shelf_x += r.w + 2;
+    c->shelf_height = SDL_max(c->shelf_height, r.h + 2);
+    s->atlas_rows = c->shelf + c->shelf_height;
+    return l;
+}
+
+/* From here on the guest draws on a clear picture, one thing at a time. */
+static void begin(Capture *c, Place place, uint8_t *target)
+{
+    if (!target)
+        return;
+    c->drawing = place;
+    if (c->separate)
+        return;
+    c->separate = true;
+    c->target = target;
+    memcpy(c->saved, target, SCREEN_PIXELS);
+    memset(target, CLEAR, SCREEN_PIXELS);
+}
+
+/* The part of the picture that was drawn since begin */
+static SDL_Rect drawn(const Capture *c)
+{
+    int left = SCREEN_WIDTH, right = -1, top = SCREEN_HEIGHT, bottom = -1;
+    for (int y = 0; y < SCREEN_HEIGHT; y++) {
+        const uint8_t *row = c->target + y * SCREEN_WIDTH;
+        if (row[0] == CLEAR && !memcmp(row, row + 1, SCREEN_WIDTH - 1))
+            continue;
+        int a = 0, b = SCREEN_WIDTH;
+        while (row[a] == CLEAR)
+            a++;
+        while (row[b - 1] == CLEAR)
+            b--;
+        left = SDL_min(left, a);
+        right = SDL_max(right, b);
+        top = SDL_min(top, y);
+        bottom = y + 1;
+    }
+    return right < 0 ? (SDL_Rect){0} : (SDL_Rect){left, top, right - left, bottom - top};
+}
+
+/* Move the part onto the picture that the guest would have by itself. */
+static void compose(Capture *c, SDL_Rect r)
+{
+    for (int y = r.y; y < r.y + r.h; y++) {
+        uint8_t *from = c->target + y * SCREEN_WIDTH + r.x, *to = c->saved + (from - c->target);
+        for (int x = 0; x < r.w; x++)
+            to[x] = from[x] == CLEAR ? to[x] : from[x];
+        memset(from, CLEAR, r.w);
+    }
+    c->drawing = NOWHERE;
+}
+
+/* Give the guest that picture. */
+static void restore(Capture *c)
+{
+    memcpy(c->target, c->saved, SCREEN_PIXELS);
+    c->separate = false;
+}
+
+/* Flat surfaces with four corners, such as walls and gates, have a depth at
+   each. Others stand upright and face the camera. */
+static void find_depth(const Capture *c, const Guest *g, Layer *l)
+{
+    l->nearness[2] = 64.0f / SDL_max(c->item[3], 1);
+    if (c->item[0] < 0x1000)
+        return;
+    uint32_t list = data(g, c->version->quads);
+    uint32_t object = list ? get32(g->mem + list) : 0, screen = data(g, c->version->corners);
+    object += (c->item[0] - 0x1000) * 0x22;
+    if (!screen || object >= RAM_SIZE - 0x22)
+        return;
+    double p[4][3], best = 16;
+    for (int i = 0; i < 4; i++) {
+        p[i][0] = (int16_t)get16(g->mem + screen + i * 4);
+        p[i][1] = (int16_t)get16(g->mem + screen + i * 4 + 2);
+        p[i][2] = 64.0 / SDL_max(c->item[3] + (int16_t)get16(g->mem + object + 0xc + i * 6), 1);
+    }
+    for (int i = 0; i < 4; i++) { // Leave one corner out, for the largest triangle.
+        const double *o = p[(i + 1) & 3], *a = p[(i + 2) & 3], *b = p[(i + 3) & 3];
+        double ax = a[0] - o[0], ay = a[1] - o[1], az = a[2] - o[2];
+        double bx = b[0] - o[0], by = b[1] - o[1], bz = b[2] - o[2];
+        double area = ax * by - ay * bx;
+        if (fabs(area) <= best)
+            continue;
+        best = fabs(area);
+        l->nearness[0] = (az * by - ay * bz) / area;
+        l->nearness[1] = (ax * bz - az * bx) / area;
+        l->nearness[2] = o[2] - l->nearness[0] * o[0] - l->nearness[1] * o[1];
+    }
+}
+
+static void end(Capture *c, const Guest *g, LayerKind kind)
+{
+    SDL_Rect r = drawn(c);
+    Layer *l = add(c, kind, r);
+    if (l && kind == LAYER_ITEM)
+        find_depth(c, g, l);
+    compose(c, r);
+}
+
+static void read_ground(Capture *c, const Guest *g)
+{
+    Scene *s = c->building;
+    uint32_t rows = data(g, c->version->rows), tiles = data(g, c->version->tiles);
+    if (!rows || !tiles || (tiles = get32(g->mem + tiles)) >= RAM_SIZE - TILE_BYTES)
+        return;
+    memcpy(s->rows, g->mem + rows, sizeof s->rows);
+    s->rows[SCREEN_HEIGHT - 1].tile[0] = -1; // The game leaves out the last row.
+    if (!c->tiles_known) {
+        memcpy(s->tiles, g->mem + tiles, TILE_BYTES);
+        s->tiles_serial = ++c->serial;
+        c->tiles_known = true;
+    }
+}
+
+static void begin_blit(Capture *c, const Guest *g)
+{
+    Scene *s = c->building;
+    const Version *v = c->version;
+    s->cosine = (int32_t)get32(g->mem + data(g, v->cosine)) / 256.0f;
+    s->sine = (int32_t)get32(g->mem + data(g, v->sine)) / 256.0f;
+    s->border = get32(g->mem + data(g, v->border)) * 4 / SCREEN_WIDTH;
+    memset(s->display, CLEAR, sizeof s->display);
+    c->blitting = true;
+}
+
+static void copy_scene(Scene *to, const Scene *from)
+{
+    memcpy(to, from, offsetof(Scene, atlas));
+    memcpy(to->atlas, from->atlas, (size_t)from->atlas_rows * ATLAS_SIZE);
+    if (to->tiles_serial != from->tiles_serial) {
+        memcpy(to->tiles, from->tiles, TILE_BYTES);
+        to->tiles_serial = from->tiles_serial;
+    }
+}
+
+static void end_blit(Capture *c, const uint8_t *video)
+{
+    Scene *s = c->building;
+    c->blitting = false;
+    memcpy(c->expected, video, SCREEN_PIXELS);
+    // Later parts of the picture covered what does not match.
+    for (int i = 0; i < SCREEN_PIXELS; i++)
+        if (s->display[i] != video[i])
+            s->display[i] = CLEAR;
+    SDL_LockMutex(c->lock);
+    copy_scene(c->shared, s);
+    c->fresh = c->valid = true;
+    SDL_UnlockMutex(c->lock);
+}
+
+void capture_block(Capture *c, Guest *g, uint32_t pc)
+{
+    if (!c->version || pc < FIRST || pc >= LAST || !c->places[pc - FIRST])
+        return;
+    // An interrupt can start a block a second time, so nothing may repeat.
+    Place place = c->places[pc - FIRST];
+    uint8_t *video = g->mem + VIDEO, *back = back_buffer(g);
+    if (place != SKY_END && place != BLIT_BEGIN && !c->building->count)
+        return;
+    switch (place) {
+    case SKY_END:
+        if (!back)
+            return;
+        c->building->count = c->building->atlas_rows = 0;
+        c->shelf = c->shelf_x = c->shelf_height = 0;
+        c->complete = false;
+        c->drawing = NOWHERE;
+        c->separate = false;
+        if (!SDL_GetAtomicInt(&c->wanted)) {
+            SDL_LockMutex(c->lock);
+            c->valid = false;
+            SDL_UnlockMutex(c->lock);
+            break;
+        }
+        for (int i = 0; i < SCREEN_HEIGHT; i++)
+            c->building->rows[i].tile[0] = -1;
+        c->target = back;
+        add(c, LAYER_SKY, (SDL_Rect){0, 0, SCREEN_WIDTH, SCREEN_HEIGHT});
+        break;
+    case ITEM_BEGIN:
+        if (c->drawing || c->complete)
+            return;
+        uint32_t record = 0;
+        uc_reg_read(g->cpu, UC_X86_REG_ESI, &record);
+        if (record >= RAM_SIZE - 8)
+            return;
+        for (int i = 0; i < 4; i++)
+            c->item[i] = get16(g->mem + record + i * 2);
+        begin(c, ITEM_BEGIN, back);
+        break;
+    case ITEM_END:
+        if (c->drawing == ITEM_BEGIN)
+            end(c, g, LAYER_ITEM);
+        break;
+    case GROUND_BEGIN:
+        if (c->drawing || c->complete)
+            return;
+        read_ground(c, g);
+        begin(c, GROUND_BEGIN, back);
+        break;
+    case GROUND_END:
+        if (c->drawing != GROUND_BEGIN)
+            return;
+        end(c, g, LAYER_GROUND);
+        begin(c, GROUND_END, back);
+        break;
+    case SHADOW_END:
+        if (c->drawing == GROUND_END)
+            end(c, g, LAYER_SHADOW);
+        break;
+    case OVERLAY_BEGIN:
+        if (!c->drawing && !c->complete)
+            begin(c, OVERLAY_BEGIN, back);
+        break;
+    case OVERLAY_END:
+        if (c->drawing != OVERLAY_BEGIN)
+            return;
+        end(c, g, LAYER_OVERLAY);
+        restore(c);
+        c->complete = true;
+        break;
+    case BLIT_BEGIN:
+        if (c->complete)
+            begin_blit(c, g);
+        break;
+    case BLIT_END:
+        if (c->blitting)
+            end_blit(c, video);
+        break;
+    case DISPLAY_BEGIN:
+        if (c->blitting && !c->drawing)
+            begin(c, DISPLAY_BEGIN, video);
+        break;
+    case DISPLAY_END:
+        if (c->drawing != DISPLAY_BEGIN)
+            return;
+        for (int i = 0; i < SCREEN_PIXELS; i++)
+            if (video[i] != CLEAR)
+                c->building->display[i] = video[i];
+        compose(c, (SDL_Rect){0, 0, SCREEN_WIDTH, SCREEN_HEIGHT});
+        restore(c);
+        break;
+    case NOWHERE:
+        break;
+    }
+}
+
+void capture_program(Capture *c, Guest *g)
+{
+    c->version = NULL;
+    c->building->count = 0;
+    c->drawing = NOWHERE;
+    c->complete = c->blitting = c->tiles_known = c->separate = false;
+    SDL_LockMutex(c->lock);
+    c->valid = c->fresh = false;
+    SDL_UnlockMutex(c->lock);
+    for (unsigned i = 0; i < SDL_arraysize(versions); i++) {
+        const Version *v = &versions[i];
+        if (strcmp(v->program, g->program))
+            continue;
+        // MOV EBX, table and MOV ESI, [picture]
+        const uint8_t *code = g->mem + IMAGE_DELTA;
+        if (code[v->rows - 1] != 0xbb || get16(code + v->cosine - 0x12) != 0x358b) {
+            fprintf(stderr, "Unknown version of %s, no 3D\n", v->program);
+            return;
+        }
+        memset(c->places, 0, sizeof c->places);
+        for (const Mark *m = v->marks; m->place; m++)
+            c->places[m->at + IMAGE_DELTA - FIRST] = m->place;
+        c->version = v;
+    }
+}
+
+void capture_screen(Capture *c, const uint8_t *video)
+{
+    if (!c->valid || c->blitting || !memcmp(video, c->expected, SCREEN_PIXELS))
+        return;
+    int changed = 0;
+    for (int i = 0; i < SCREEN_PIXELS; i++)
+        changed += video[i] != c->expected[i];
+    SDL_LockMutex(c->lock);
+    if (changed > SCREEN_PIXELS / 4)
+        c->valid = false; // Something else than a race
+    else {
+        // The game wrote over its picture.
+        for (int i = 0; i < SCREEN_PIXELS; i++)
+            if (video[i] != c->expected[i])
+                c->building->display[i] = video[i];
+        memcpy(c->expected, video, SCREEN_PIXELS);
+        memcpy(c->shared->display, c->building->display, SCREEN_PIXELS);
+        c->fresh = true;
+    }
+    SDL_UnlockMutex(c->lock);
+}
+
+void capture_enable(Capture *c, bool wanted)
+{
+    SDL_SetAtomicInt(&c->wanted, wanted);
+}
+
+bool capture_take(Capture *c, Scene *scene, bool *fresh)
+{
+    SDL_LockMutex(c->lock);
+    bool valid = c->valid;
+    if ((*fresh = valid && c->fresh))
+        copy_scene(scene, c->shared);
+    c->fresh = false;
+    SDL_UnlockMutex(c->lock);
+    return valid;
+}
+
+Capture *capture_create(void)
+{
+    Capture *c = calloc(1, sizeof *c);
+    if (!c)
+        return NULL;
+    c->building = calloc(1, sizeof *c->building);
+    c->shared = calloc(1, sizeof *c->shared);
+    c->lock = SDL_CreateMutex();
+    if (c->building && c->shared && c->lock)
+        return c;
+    capture_destroy(c);
+    return NULL;
+}
+
+void capture_destroy(Capture *c)
+{
+    if (!c)
+        return;
+    SDL_DestroyMutex(c->lock);
+    free(c->building);
+    free(c->shared);
+    free(c);
+}

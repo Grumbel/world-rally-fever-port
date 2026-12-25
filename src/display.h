@@ -3,6 +3,7 @@
 #include "screen.h"
 
 /* Draws pages into the current OpenGL context, 3.3 core or ES 2.0. */
+enum { DISPLAY_PAGE_UNIT, DISPLAY_PALETTE_UNIT }; // Texture units in use
 bool display_init(bool es);
 void display_quit(void);
 void display_upload(const Page *page);

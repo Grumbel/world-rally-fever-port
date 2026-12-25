@@ -2,10 +2,10 @@
 
 PREFIX ?= /usr/local
 BUILD ?= build
-PACKAGES = sdl3 epoxy unicorn
+PACKAGES = sdl3 epoxy openxr x11 unicorn
 CFLAGS ?= -O2 -g
 ALL_CFLAGS = -std=gnu17 -Wall -Wextra -MMD -MP $(shell pkg-config --cflags $(PACKAGES)) $(CFLAGS)
-LIBS = $(shell pkg-config --libs $(PACKAGES)) -lm
+LIBS = $(shell pkg-config --libs $(PACKAGES)) -lm -ldl
 OBJECTS = $(patsubst %.c,$(BUILD)/%.o,$(wildcard *.c))
 
 $(BUILD)/wrf: $(OBJECTS)

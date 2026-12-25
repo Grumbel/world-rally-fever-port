@@ -1,4 +1,4 @@
-# How a race is drawn, and a plan for OpenGL
+# How a race is drawn, in the game and in 3D
 
 Addresses are those of `ROLLING.EXE` as linked. `ROAD.EXE` has the same
 code at other addresses. Points marked *read* come from the disassembly
@@ -25,7 +25,7 @@ pictures, but every part has a depth.
 4. **Cars** (`53590`, *read*): the same projection, with the engine and
    the tires copied into the picture first. Another car differs in an offset to the colors.
 5. **Display on top**: text, map, speed.
-6. **Tilt** (`587c6`, *read*): generated code rotates and scales the whole
+6. **Tilt** (`587c6`): generated code rotates and scales the whole
    picture into the video memory.
 
 All of it uses one palette of 256 colors.
@@ -46,36 +46,68 @@ and the tiles alone, and it looks the same as in the game.
 
 `x` is the cup and `y` the stage.
 
-## Plan for OpenGL
+## Layers
 
-Keep the game logic in the emulator and replace the drawing of a race.
-At the start of a frame the host reads the track, the camera and the
-objects from memory, and builds a scene with real depth:
+The game still draws every race itself. `capture.c` watches its code and
+takes the picture apart:
 
-- The ground becomes strips of quads between segments, with the curve and
-  height of each segment. This removes the limit of one texture row per
-  screen row.
-- Objects and cars become upright rectangles at their depth, taken from
-  the largest prepared size.
+1. Before the game draws an object, the host clears the back buffer to
+   color 255. No picture in the tested races uses it.
+2. Afterwards the changed part becomes a layer with the depth of the
+   object. Hidden parts are complete, so an eye can look behind an edge.
+3. After the last layer the host puts all of them together, and the game
+   continues with the same picture as without this.
+
+The sky, the ground, the shadow of the car and the text drawn before the
+tilt are layers as well. The display is separated from the video memory in
+the same way. Walls and gates have a depth at each of their four corners.
+`tests/play.sh` with `--view native` proves that the game's pictures stay
+the same. Capturing adds about 8% to the time of the emulator and only
+runs for a view that needs it.
+
+`capture.c` lists the places in the code for `ROAD.EXE` and `ROLLING.EXE`.
+With another version of these programs the host prints a message, and
+races stay flat.
+
+## Drawing
+
+`stereo.c` draws the layers from back to front:
+
+- The ground comes from the table of rows and the tiles instead of the
+  layer, with straight edges and smooth textures at any resolution. Rows
+  that the game cuts off at the bottom are continued.
+- The other layers keep the pixels of the game.
 - Textures keep color numbers. The shader adds the depth shade, looks up
   the palette and blends after that.
-- The tilt becomes a rotation of the camera, without its cost.
-- The display on top stays the original pixels, drawn last.
+- The tilt is a rotation by the angle of the game.
+- The display lies in the plane of the screen.
 
-OpenGL 3.3 and GLES2 both suffice, since the shader needs only two
-textures and no integers. The original drawing code can then be skipped,
-which removes much of the work of the emulator. Menus and the intro
-remain 320×200 pictures.
+Each eye sees a layer moved sideways by
+`depth * (1 - nearness / 0.8)` pixels, with a nearness of `64 / z`. The
+player's car has a nearness of 1 and stands slightly in front of the
+screen, the horizon is behind it. A depth of 3.15 of 320 pixels on the
+3.2 m wide screen in the headset is half the distance between the eyes,
+so the horizon looks infinitely far away. A monitor is smaller, and the
+effect with it. Raise `--depth` there.
 
-The game counts the retraces since the last frame and moves by as much, so
-its logic runs at up to 70 Hz. Higher rates need interpolation between two
-scenes.
+## Headset
 
-## Virtual reality
+`vr.c` shows the two pictures on a flat screen that stays in place in the
+room, and draws it again for each frame of the headset. The race itself
+moves at the rate of the game. A race that surrounds the player is not
+practical: the pictures of cars and objects are flat and face the camera,
+and the road is only known in front of the car.
 
-The scene has depth, so two eyes can see it correctly. The pictures of
-cars and objects are flat and always face the camera, and the road is only
-known in front of the car. A headset that looks to the side or behind
-would see nothing. A stereo picture on a large virtual screen avoids that
-and fits the menus as well. The renderer should therefore take the camera
-as a matrix from the start.
+Monado can stand in for a headset. Start `monado-service` with
+`XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1` and a private
+`XDG_RUNTIME_DIR`, point `XR_RUNTIME_JSON` to its `openxr_monado.json` and
+run `wrf --vr --screenshot FILE.png`. Its pixels are not square, so the
+picture looks too wide.
+
+## Ideas
+
+- The game counts the retraces since the last frame and moves by as much,
+  so its logic runs at up to 70 Hz. Higher rates need interpolation
+  between two scenes.
+- Objects have larger prepared sizes in the files than the ones that the
+  game picks for a distance. Those would show more detail.

@@ -51,3 +51,12 @@ GLuint gl_program(bool es, const char *vertex, const char *fragment, const char 
     }
     return program;
 }
+
+void matrix_multiply(const float a[16], const float b[16], float out[16])
+{
+    for (int i = 0; i < 16; i++) {
+        out[i] = 0;
+        for (int j = 0; j < 4; j++)
+            out[i] += a[j * 4 + i % 4] * b[i / 4 * 4 + j];
+    }
+}

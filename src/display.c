@@ -49,8 +49,8 @@ bool display_init(bool es)
     if (!(program = gl_program(es, vertex, source, attributes)))
         return false;
     glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "pixels"), 0);
-    glUniform1i(glGetUniformLocation(program, "palette"), 1);
+    glUniform1i(glGetUniformLocation(program, "pixels"), DISPLAY_PAGE_UNIT);
+    glUniform1i(glGetUniformLocation(program, "palette"), DISPLAY_PALETTE_UNIT);
     scale_location = glGetUniformLocation(program, "scale");
 
     GLenum format = es ? GL_LUMINANCE : GL_RED;
@@ -122,6 +122,15 @@ void display_draw(int width, int height)
     glViewport(box.x, box.y, box.w, box.h);
     glUseProgram(program);
     glUniform2f(scale_location, SDL_max(box.w / 320.0f, 1), SDL_max(box.h / 200.0f, 1));
+    if (array)
+        glBindVertexArray(array);
+    else {
+        glBindBuffer(GL_ARRAY_BUFFER, buffer);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+        glDisableVertexAttribArray(1);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, textures[0]);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
