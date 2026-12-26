@@ -37,6 +37,8 @@ scene lose "5000 14000 19700 22000 27000" --menu --replay "$here/lose.txt" & pid
 scene cheats "10500 24000 34000" --menu --replay "$here/cheats.txt" --set cheat-track=16 \
     --set cheat-credits=1 --set cheat-speed=150 --set cheat-rivals=60 --set cheat-cars=1 \
     --set cheat-obstacles=1 --set cheat-recovery=1 --set cheat-shield=1 --set cheat-weapon=2 & pids+=($!)
+# The only program that reads the keyboard with an interrupt
+scene setup "7000 11000 16000" --menu --replay "$here/setup.txt" & pids+=($!)
 scene credits "1500 6000" --run CREDITS/CREDITS.EXE & pids+=($!)
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done

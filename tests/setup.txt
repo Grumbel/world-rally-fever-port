@@ -1,0 +1,13 @@
+# Open the setup from the main menu, move around and quit it.
+1500 down pad-dpdown
+1600 up pad-dpdown
+2500 down pad-start
+2600 up pad-start
+6000 down pad-dpdown
+6100 up pad-dpdown
+8000 down pad-dpup
+8100 up pad-dpup
+10000 down pad-dpup
+10100 up pad-dpup
+12000 down pad-start
+12100 up pad-start

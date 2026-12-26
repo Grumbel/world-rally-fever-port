@@ -22,6 +22,8 @@ address and `src/dpmi.c` answers int 31h. `FADE.EXE` runs in real mode.
 - Mode 13h and the palette, without other VGA registers
 - The timer in one-shot mode, set each frame to end just before the
   retrace. Its handler also polls the keyboard.
+- The keyboard interrupt, for `SETUP`, which does not poll. The host raises
+  it while a key waits and the program has a handler.
 - A Sound Blaster with auto-initialized DMA. The game mixes the effects.
 - CD audio through MSCDEX. The host reads the sectors of the image.
 

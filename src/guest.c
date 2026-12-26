@@ -13,7 +13,7 @@ static const uint64_t blank_ns = 49 * 31778;
 static const uint32_t pit_hz = 1193182;
 
 /* 256 bytes take 512 ns, about 140 million instructions per second. */
-enum { SPEED = 512, SLOWEST = 8192, CALL_NS = 5000 };
+enum { SPEED = 512, SLOWEST = 8192, CALL_NS = 5000, KEYBOARD_VECTOR = 9 };
 
 static uint64_t pit_ns(uint32_t count)
 {
@@ -206,7 +206,7 @@ static uint32_t in_port(uc_engine *cpu, uint32_t port, int size, void *user)
     case 0x40:
         return pit_read(g);
     case 0x60:
-        /* The programs poll the controller instead of using interrupts, and
+        /* Most programs poll the controller instead of using interrupts, and
            get the last code again when nothing happened. */
         SDL_LockMutex(g->lock);
         if (g->key_read != g->key_write)
@@ -336,6 +336,19 @@ static void frame(Guest *g)
     pace(g);
 }
 
+/* Most programs poll the keyboard. SETUP waits for its interrupt. */
+static bool key_waits(Guest *g)
+{
+    bool handler = g->flat ? g->vectors[KEYBOARD_VECTOR].offset != STUBS
+                           : get16(g->mem + KEYBOARD_VECTOR * 4 + 2) != STUBS / 16;
+    if (!handler)
+        return false;
+    SDL_LockMutex(g->lock);
+    bool waits = g->key_read != g->key_write;
+    SDL_UnlockMutex(g->lock);
+    return waits;
+}
+
 /* Handle what is due and pick an interrupt to deliver. */
 static void events(Guest *g)
 {
@@ -348,6 +361,8 @@ static void events(Guest *g)
     }
     if (sound_tick(&g->sound, g->now))
         g->irqs |= 1u << sound_irq(&g->sound);
+    if (key_waits(g))
+        g->irqs |= 1u << 1;
     if (g->now >= g->next_frame)
         frame(g);
     schedule(g);
