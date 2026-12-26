@@ -52,7 +52,7 @@ typedef struct {
     Vr *vr;
     const char *screenshot;
     int result;
-    SDL_AtomicInt finished;
+    SDL_AtomicInt finished, configured; // The player has left the setup.
 } Host;
 
 /* Pixels of the game that the horizon moves by at a depth of 100% */
@@ -172,14 +172,43 @@ static void apply(Host *h)
     // The menu can turn a view on while the game stands still.
     capture_enable(h->guest.capture, h->vr || s->view || h->menu.open);
     cheats_set(&h->guest, s->cheats);
+    graphics_set(&h->guest, s->graphics);
     sound_gain(&h->guest.sound, (float)s->music / LOUDEST, (float)s->effects / LOUDEST);
+}
+
+/* A full path, since the guest may have changed its directory */
+static uint8_t *load_config(Host *h, size_t *size)
+{
+    *size = 0;
+    return dos_load(&h->guest.dos, "C:/SETUP/SETUP.CFG", size);
+}
+
+static void load_graphics(Host *h)
+{
+    size_t size;
+    uint8_t *config = load_config(h, &size);
+    graphics_read(h->settings.graphics, config, size);
+    free(config);
+}
+
+static void save_graphics(Host *h)
+{
+    size_t size;
+    uint8_t *config = load_config(h, &size);
+    if (graphics_write(h->settings.graphics, config, size) &&
+        !dos_save(&h->guest.dos, "SETUP/SETUP.CFG", config, size))
+        perror("SETUP.CFG");
+    free(config);
 }
 
 /* Replays are tests, which should not depend on settings or change them. */
 static void save_settings(Host *h)
 {
-    if (h->changed && !h->replayed && !settings_save(&h->settings, h->settings_path))
-        perror(h->settings_path);
+    if (h->changed && !h->replayed) {
+        if (!settings_save(&h->settings, h->settings_path))
+            perror(h->settings_path);
+        save_graphics(h);
+    }
     h->changed = false;
 }
 
@@ -239,8 +268,7 @@ static bool host_event(Host *h, const SDL_Event *e)
         return true;
     }
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-        (e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE ||
-         e->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)) {
+        e->gbutton.button == SDL_GAMEPAD_BUTTON_START) {
         show_menu(h, !h->menu.open);
         return true;
     }
@@ -383,6 +411,10 @@ static void window_loop(Host *h)
                 input_event(&h->input, &e);
         }
         reply(h);
+        if (SDL_SetAtomicInt(&h->configured, 0)) {
+            load_graphics(h);
+            apply(h);
+        }
         SDL_LockMutex(h->screen.lock);
         bool fresh = shown != h->screen.serial;
         if (fresh) {
@@ -412,14 +444,20 @@ static void window_loop(Host *h)
     }
 }
 
-/* The gamepad sends the keys that the player chose. */
-static void bind_gamepad(void *user)
+/* After the setup, on the thread of the guest. The gamepad sends the keys
+   that the player chose. */
+static void configure(void *user)
 {
     Host *h = user;
-    size_t size = 0;
-    uint8_t *config = dos_load(&h->guest.dos, "SETUP/SETUP.CFG", &size);
+    size_t size;
+    uint8_t *config = load_config(h, &size);
     input_bind(&h->input, config, size);
     free(config);
+    if (h->headless) {
+        load_graphics(h);
+        graphics_set(&h->guest, h->settings.graphics);
+    } else // The window has the settings.
+        SDL_SetAtomicInt(&h->configured, 1);
 }
 
 static int run(Host *h, const char *root, const char *saves, const Settings *given)
@@ -453,12 +491,14 @@ static int run(Host *h, const char *root, const char *saves, const Settings *giv
         h->settings.depth = given->depth;
     if (given->wide >= 0)
         h->settings.wide = given->wide;
+    load_graphics(h);
     for (int i = 0; i < h->given_count; i++)
         if (!settings_set(&h->settings, h->given[i].name, h->given[i].value)) {
             fprintf(stderr, "No setting %s=%d\n", h->given[i].name, h->given[i].value);
             return 2;
         }
     cheats_set(g, h->settings.cheats);
+    graphics_set(g, h->settings.graphics);
     if (h->headless) // Nobody would read the event of a signal.
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (!SDL_Init(h->headless ? SDL_INIT_AUDIO : SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
@@ -476,7 +516,7 @@ static int run(Host *h, const char *root, const char *saves, const Settings *giv
     g->frame = frame;
     g->frame_user = h;
     h->input.guest = g;
-    h->options.setup = bind_gamepad;
+    h->options.setup = configure;
     h->options.user = h;
     if ((!h->headless || h->settings.view) && !(g->capture = capture_create()))
         return 1;

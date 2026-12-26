@@ -39,6 +39,10 @@ scene cheats "10500 24000 34000" --menu --replay "$here/cheats.txt" --set cheat-
     --set cheat-obstacles=1 --set cheat-recovery=1 --set cheat-shield=1 --set cheat-weapon=2 & pids+=($!)
 # The only program that reads the keyboard with an interrupt
 scene setup "7000 11000 16000" --menu --replay "$here/setup.txt" & pids+=($!)
+# Every option for graphics, changed from the one in SETUP.CFG
+scene graphics "20300 24000" --menu --replay "$here/cheats.txt" --set graphics-rotation=0 \
+    --set graphics-pan=1 --set graphics-depth=1 --set graphics-objects=0 --set graphics-road=0 \
+    --set graphics-dust=0 & pids+=($!)
 scene credits "1500 6000" --run CREDITS/CREDITS.EXE & pids+=($!)
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done

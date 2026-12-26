@@ -90,7 +90,7 @@ struct Capture {
     uint8_t expected[SCREEN_PIXELS]; // On the screen after the race drew it
     Scene *building, *shared;
     Pictures pictures;
-    bool fresh, tiles_known;
+    bool fresh, tiles_known, plain;
     unsigned serial;
     SDL_Mutex *lock;
     SDL_AtomicInt wanted;
@@ -374,8 +374,13 @@ static void read_ground(Capture *c, const Guest *g)
     memcpy(s->rows, g->mem + rows, sizeof s->rows);
     read_pieces(c, g);
     s->rows[SCREEN_HEIGHT - 1].tile[0] = -1; // The game leaves out the last row.
-    if (!c->tiles_known) {
+    bool plain = graphics_plain_road(g);
+    if (!c->tiles_known || c->plain != plain) {
         memcpy(s->tiles, g->mem + tiles, TILE_BYTES);
+        for (int i = 0; plain && i < TILES; i++) // The game takes the first texel.
+            memset(s->tiles + i * (TILE_BYTES / TILES), s->tiles[i * (TILE_BYTES / TILES)],
+                   TILE_BYTES / TILES);
+        c->plain = plain;
         s->tiles_serial = ++c->serial;
         c->tiles_known = true;
     }

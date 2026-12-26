@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 #pragma once
+#include "choice.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -19,13 +20,7 @@ typedef enum {
     CHEATS
 } Cheat;
 
-typedef struct {
-    const char *name;  // In the file of settings
-    const char *label; // In the menu
-    int first, last, step, normal;
-    const char *const *values; // Null for numbers in percent
-} CheatInfo;
-extern const CheatInfo cheat_info[CHEATS];
+extern const ChoiceInfo cheat_info[CHEATS];
 
 /* Thread-safe */
 void cheats_set(struct Guest *g, const int values[CHEATS]);

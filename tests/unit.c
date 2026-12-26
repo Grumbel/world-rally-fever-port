@@ -58,7 +58,7 @@ static void test_input(void)
     assert(in.bound[ACCELERATE] == 0x48 && in.bound[WEAPON] == 0x2c && in.bound[JUMP] == 0x36);
 
     SDL_Event e = {
-        .gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .button = SDL_GAMEPAD_BUTTON_START}};
+        .gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .button = SDL_GAMEPAD_BUTTON_SOUTH}};
     input_event(&in, &e);
     assert(in.held[0x1c] == 1); // Enter in a menu
     // The race starts before the release, which must still reach Enter.
@@ -68,9 +68,9 @@ static void test_input(void)
     assert(!in.held[0x1c]);
     e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     input_event(&in, &e);
-    assert(in.held[0x01] == 1); // Escape in a race
+    assert(in.held[0x2c] == 1 && !in.held[0x1c]); // The chosen key in a race
     input_release(&in);
-    assert(!in.held[0x01]);
+    assert(!in.held[0x2c]);
 
     // Trigger and button hold the same key.
     SDL_Event t = {.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION,
@@ -166,6 +166,28 @@ static void test_menu(void)
     assert(press(&m, SDL_SCANCODE_RETURN) == MENU_CHANGED);
     assert(!memcmp(&s, &settings_default, sizeof s));
 
+    // Graphics: these start over at their first value, which may not be zero.
+    menu_open(&m);
+    for (int i = 0; i < 4; i++)
+        press(&m, SDL_SCANCODE_DOWN);
+    press(&m, SDL_SCANCODE_RETURN);
+    assert(m.at == MENU_GRAPHICS_PAGE);
+    press(&m, SDL_SCANCODE_DOWN);
+    assert(press(&m, SDL_SCANCODE_RIGHT) == MENU_CHANGED && s.graphics[GRAPHICS_PAN] == 1);
+    assert(menu_paint(&m));
+    uint8_t config[68] = {[0x3b] = 3, 3, 4, 1, 1, 1, 1};
+    assert(graphics_write(s.graphics, config, sizeof config));
+    assert(config[0x3b] == 3 && config[0x3c] == 1 && config[0x3d] == 4 && config[0x41] == 1);
+    assert(!graphics_write(s.graphics, config, sizeof config));
+    config[0x3c] = 0; // Out of range
+    config[0x40] = 0;
+    graphics_read(s.graphics, config, sizeof config);
+    assert(s.graphics[GRAPHICS_PAN] == 1 && !s.graphics[GRAPHICS_DUST]);
+    press(&m, SDL_SCANCODE_UP);
+    press(&m, SDL_SCANCODE_UP);
+    assert(press(&m, SDL_SCANCODE_RETURN) == MENU_CHANGED);
+    assert(!memcmp(&s, &settings_default, sizeof s));
+
     menu_open(&m);
     assert(press(&m, SDL_SCANCODE_RETURN) == MENU_CLOSE);
     press(&m, SDL_SCANCODE_UP);
@@ -184,9 +206,13 @@ static void test_menu(void)
     settings_load(&read, path);
     assert(read.cheats[CHEAT_SPEED] == 110 && read.music == 3); // 900 is too fast.
     for (int i = 0; i < CHEATS; i++) {
-        const CheatInfo *c = &cheat_info[i];
+        const ChoiceInfo *c = &cheat_info[i];
         assert(settings_default.cheats[i] == c->normal);
         assert(!c->values || (c->values[c->last] && c->step == 1 && !c->first));
+    }
+    for (int i = 0; i < GRAPHICS; i++) {
+        const ChoiceInfo *c = &graphics_info[i];
+        assert(settings_default.graphics[i] == c->normal && c->values[c->last]);
     }
     unlink(path);
     assert(!rmdir(directory));

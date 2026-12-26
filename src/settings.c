@@ -11,6 +11,7 @@ const Settings settings_default = {
     .music = LOUDEST,
     .effects = LOUDEST,
     .cheats = {[CHEAT_SPEED] = 100, [CHEAT_RIVALS] = 100},
+    .graphics = {3, 3, 4, 1, 1, 1},
 };
 
 static const struct {
@@ -27,6 +28,16 @@ static const struct {
 };
 enum { ENTRIES = sizeof entries / sizeof *entries };
 
+static bool set_choice(const ChoiceInfo *info, int count, int *values, const char *name, int value)
+{
+    for (int i = 0; i < count; i++)
+        if (!strcmp(name, info[i].name) && value >= info[i].first && value <= info[i].last) {
+            values[i] = value;
+            return true;
+        }
+    return false;
+}
+
 bool settings_set(Settings *s, const char *name, int value)
 {
     for (int i = 0; i < ENTRIES; i++)
@@ -36,14 +47,8 @@ bool settings_set(Settings *s, const char *name, int value)
             *(int *)((char *)s + entries[i].at) = value;
             return true;
         }
-    for (int i = 0; i < CHEATS; i++)
-        if (!strcmp(name, cheat_info[i].name)) {
-            if (value < cheat_info[i].first || value > cheat_info[i].last)
-                return false;
-            s->cheats[i] = value;
-            return true;
-        }
-    return false;
+    return set_choice(cheat_info, CHEATS, s->cheats, name, value) ||
+           set_choice(graphics_info, GRAPHICS, s->graphics, name, value);
 }
 
 void settings_load(Settings *s, const char *path)

@@ -8,6 +8,7 @@ typedef enum {
     SAVE,
     LOAD,
     CHEAT,
+    GAME_GRAPHICS,
     VIEW,
     DEPTH,
     WIDE,
@@ -21,11 +22,11 @@ typedef enum {
 } Item;
 
 static const char *const labels[ITEMS] = {
-    "Continue",   "Save",  "Load",    "Cheats",        "Races",     "3D depth", "Widescreen",
-    "Fullscreen", "Music", "Effects", "Center screen", "Main menu", "Quit"};
+    "Continue",   "Save",       "Load",  "Cheats",  "Graphics",      "Races",     "3D depth",
+    "Widescreen", "Fullscreen", "Music", "Effects", "Center screen", "Main menu", "Quit"};
 static const char *const views[VIEWS] = {"original", "native", "side by side", "anaglyph"};
 
-enum { TOP = 34, STEP = 11, ROWS = 13, LEFT = 32, VALUE = 136, CHEAT_VALUE = 168 };
+enum { TOP = 34, STEP = 10, ROWS = 14, LEFT = 32, VALUE = 136, CHOICE_VALUE = 168 };
 enum { PREVIEW_X = 200, PREVIEW_Y = 60 };
 enum { PREVIEW_WIDTH = 96, PREVIEW_HEIGHT = 60, LETTER = 8, MESSAGE_MS = 2500 };
 
@@ -57,6 +58,17 @@ void menu_name(int number, char name[16])
         snprintf(name, 16, "Save %d", number);
 }
 
+/* The settings of the page, or null if it has something else */
+static const ChoiceInfo *choices(const Menu *m, int *count, int **values)
+{
+    if (m->at != MENU_CHEAT_PAGE && m->at != MENU_GRAPHICS_PAGE)
+        return NULL;
+    bool cheats = m->at == MENU_CHEAT_PAGE;
+    *count = cheats ? (int)CHEATS : (int)GRAPHICS;
+    *values = cheats ? m->settings->cheats : m->settings->graphics;
+    return cheats ? cheat_info : graphics_info;
+}
+
 /* Rows above the states */
 static int first_state(const Menu *m)
 {
@@ -85,9 +97,10 @@ static void look(Menu *m)
 
 static int rows(const Menu *m)
 {
+    int count, *values;
+    if (choices(m, &count, &values))
+        return count + 1; // And one to reset all of them
     switch (m->at) {
-    case MENU_CHEAT_PAGE:
-        return CHEATS + 1; // And one to turn all of them off
     case MENU_SAVE_PAGE:
     case MENU_LOAD_PAGE:
         return first_state(m) + m->count;
@@ -174,12 +187,8 @@ static void move(Menu *m, int by)
     look(m);
 }
 
-static MenuAction change_cheat(Menu *m, int by)
+static MenuAction change_choice(const ChoiceInfo *c, int *v, int by)
 {
-    if (m->item >= CHEATS)
-        return MENU_NOTHING;
-    const CheatInfo *c = &cheat_info[m->item];
-    int *v = &m->settings->cheats[m->item];
     *v += by * c->step;
     if (c->values) // These start over.
         *v = *v > c->last ? c->first : *v < c->first ? c->last : *v;
@@ -191,9 +200,11 @@ static MenuAction change_cheat(Menu *m, int by)
 static MenuAction change(Menu *m, int by)
 {
     Settings *s = m->settings;
+    int count, *values;
+    const ChoiceInfo *info = choices(m, &count, &values);
     m->sure = false;
-    if (m->at == MENU_CHEAT_PAGE)
-        return change_cheat(m, by);
+    if (info)
+        return m->item < count ? change_choice(&info[m->item], &values[m->item], by) : MENU_NOTHING;
     if (m->at != MENU_MAIN_PAGE)
         return MENU_NOTHING;
     switch (m->item) {
@@ -249,11 +260,13 @@ static MenuAction choose(Menu *m)
 {
     if (m->at == MENU_SAVE_PAGE || m->at == MENU_LOAD_PAGE)
         return choose_state(m);
-    if (m->at == MENU_CHEAT_PAGE) {
-        if (m->item < CHEATS)
-            return cheat_info[m->item].values ? change(m, 1) : MENU_NOTHING;
-        for (int i = 0; i < CHEATS; i++)
-            m->settings->cheats[i] = cheat_info[i].normal;
+    int count, *values;
+    const ChoiceInfo *info = choices(m, &count, &values);
+    if (info) {
+        if (m->item < count)
+            return info[m->item].values ? change(m, 1) : MENU_NOTHING;
+        for (int i = 0; i < count; i++)
+            values[i] = info[i].normal;
         return MENU_CHANGED;
     }
     if ((m->item == MAIN || m->item == QUIT) && !m->sure) {
@@ -271,6 +284,9 @@ static MenuAction choose(Menu *m)
         return MENU_NOTHING;
     case CHEAT:
         go(m, MENU_CHEAT_PAGE, 0);
+        return MENU_NOTHING;
+    case GAME_GRAPHICS:
+        go(m, MENU_GRAPHICS_PAGE, 0);
         return MENU_NOTHING;
     case CENTER:
         return MENU_CENTER;
@@ -291,7 +307,11 @@ static MenuAction choose(Menu *m)
 static MenuAction leave(Menu *m)
 {
     static const Item items[] = {
-        [MENU_SAVE_PAGE] = SAVE, [MENU_LOAD_PAGE] = LOAD, [MENU_CHEAT_PAGE] = CHEAT};
+        [MENU_SAVE_PAGE] = SAVE,
+        [MENU_LOAD_PAGE] = LOAD,
+        [MENU_CHEAT_PAGE] = CHEAT,
+        [MENU_GRAPHICS_PAGE] = GAME_GRAPHICS,
+    };
     if (m->at == MENU_MAIN_PAGE)
         return MENU_CLOSE;
     go(m, MENU_MAIN_PAGE, items[m->at]);
@@ -336,7 +356,6 @@ MenuAction menu_event(Menu *m, const SDL_Event *e)
             key = SDL_SCANCODE_RIGHT;
             break;
         case SDL_GAMEPAD_BUTTON_SOUTH:
-        case SDL_GAMEPAD_BUTTON_START:
             key = SDL_SCANCODE_RETURN;
             break;
         case SDL_GAMEPAD_BUTTON_EAST:
@@ -422,17 +441,19 @@ static SDL_DateTime state_time(const Menu *m, int i)
 /* The text of a row and, with arrows if it can change, its value */
 static void row(const Menu *m, int item, char label[32], char out[32])
 {
+    int count, *values;
+    const ChoiceInfo *info = choices(m, &count, &values);
     *out = 0;
     if (m->at == MENU_MAIN_PAGE) {
         snprintf(label, 32, "%s", labels[item]);
         setting(m, item, out);
-    } else if (m->at == MENU_CHEAT_PAGE) {
-        if (item == CHEATS) {
-            snprintf(label, 32, "All off");
+    } else if (info) {
+        if (item == count) {
+            snprintf(label, 32, m->at == MENU_CHEAT_PAGE ? "All off" : "Reset");
             return;
         }
-        const CheatInfo *c = &cheat_info[item];
-        int v = m->settings->cheats[item];
+        const ChoiceInfo *c = &info[item];
+        int v = values[item];
         snprintf(label, 32, "%s", c->label);
         if (c->values)
             snprintf(out, 32, "%s", c->values[v]);
@@ -487,7 +508,8 @@ const void *menu_paint(Menu *m)
     SDL_RenderClear(m->renderer);
     if (m->open) {
         box(m, (SDL_FRect){16, 10, 288, 180}, 0x101030, 216);
-        static const char *const titles[] = {"World Rally Fever", "Save", "Load", "Cheats"};
+        static const char *const titles[] = {"World Rally Fever", "Save", "Load", "Cheats",
+                                             "Graphics"};
         const char *title = titles[m->at];
         text(m, (SCREEN_WIDTH - (int)SDL_strlen(title) * LETTER) / 2, 18, 0xffb020, title);
         int count = rows(m), first = SDL_clamp(m->item - ROWS / 2, 0, SDL_max(count - ROWS, 0));
@@ -507,7 +529,7 @@ const void *menu_paint(Menu *m)
             bool arrows = chosen && !(m->at == MENU_MAIN_PAGE && i == CHEAT);
             snprintf(line, sizeof line, arrows ? "<%s>" : " %s", v);
             if (*v)
-                text(m, (m->at == MENU_CHEAT_PAGE ? CHEAT_VALUE : VALUE) - LETTER, y, color, line);
+                text(m, (m->at == MENU_MAIN_PAGE ? VALUE : CHOICE_VALUE) - LETTER, y, color, line);
             y += STEP;
         }
         if (state_here(m) >= 0)

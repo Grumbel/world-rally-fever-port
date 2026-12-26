@@ -4,6 +4,7 @@
 #include "cd.h"
 #include "cheats.h"
 #include "dos.h"
+#include "graphics.h"
 #include "regs.h"
 #include "screen.h"
 #include "sound.h"
@@ -101,7 +102,7 @@ typedef struct Guest {
     uint32_t cars;    // Of a race with cheats, or zero
     bool crashed;     // The player, in the last frame
     unsigned unarmed; // Frames since the player had a weapon
-    SDL_AtomicInt cheats[CHEATS];
+    SDL_AtomicInt cheats[CHEATS], graphics[GRAPHICS];
     int result;
     SDL_AtomicInt racing;
 

@@ -91,6 +91,22 @@ Credits and the track are in the record between the programs, as inverted
 numbers. The host changes what a program gets, and puts the track of the cup
 back after the race.
 
+## Graphics options
+
+The game reads `SETUP.CFG` when a race starts. `graphics.c` changes them while
+it runs. The file has one byte for each from 3Bh on: rotation (0 to 3), camera
+pan (1 to 3), road depth (1 to 4), 3D objects, road mapping and dust.
+
+- `581ce` rotation, `58263` its limit in steps of the sine table, `591dc` the
+  zoom that hides the corners. Without rotation the game copies the picture in
+  another way, which the 3D view cannot take apart. The host uses the
+  first level with a limit of zero instead, which moves the picture by a pixel or two.
+- `581cf` camera pan, `581d4` depth of the road, `38bf8` textures of objects
+- `637ab` and `63785` draw a row of the road with and without its texture. The
+  game picks one at the start by changing jumps. The host switches between them.
+- `62403` adds the dust of a car. Its pictures are only loaded with the option
+  on, so the host turns it on for the start (`328c2`).
+
 ## Faults of the original
 
 - `BOINK` and `SPLIT` install their timer handler four bytes early, at a

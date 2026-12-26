@@ -18,7 +18,7 @@ typedef enum {
 /* States are numbered. F5 and F9 have one of their own. */
 enum { QUICK_SAVE = 0, LAST_SAVE = 99 };
 
-typedef enum { MENU_MAIN_PAGE, MENU_SAVE_PAGE, MENU_LOAD_PAGE, MENU_CHEAT_PAGE } MenuPage;
+typedef enum { MENU_MAIN_PAGE, MENU_SAVE_PAGE, MENU_LOAD_PAGE, MENU_CHEAT_PAGE, MENU_GRAPHICS_PAGE } MenuPage;
 
 /* The menu of the host, painted over the picture of the game */
 typedef struct {

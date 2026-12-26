@@ -423,7 +423,8 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
         }
     }
     // Last, since a cheat must not act twice on the same block.
-    if (g->cars && pc >= CHEATS_BEGIN && pc < CHEATS_END && cheats_block(g, pc)) {
+    if (g->cars && ((graphics_acts(pc) && graphics_block(g, pc)) ||
+                    (pc >= CHEATS_BEGIN && pc < CHEATS_END && cheats_block(g, pc)))) {
         g->moved = true;
         uc_emu_stop(cpu);
     }

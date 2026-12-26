@@ -27,8 +27,8 @@ nix run . -- "/path/to/World Rally Fever"
 - `--menu` skips the logos and the intro. Esc skips the intro, but not the
   first two logos. In the main menu it quits.
 - F1 pauses the game and opens a menu with [saved states](#saved-states),
-  [cheats](#cheats), the picture and the volume. On a gamepad it is the guide button or a press
-  on the right stick.
+  [cheats](#cheats), [graphics](#graphics), the picture and the volume. On a
+  gamepad it is the Start button.
 - Press Alt+Enter to toggle fullscreen.
 - `--gles2` uses OpenGL ES 2.0 instead of OpenGL 3.3.
 - The controls are listed in [key bindings](docs/keybindings.md).
@@ -77,6 +77,23 @@ change during a race and stay for the next start.
 | Next track | One of the 16 tracks for practice, from the next race on. The cup counts it as its own track. |
 
 Scores from races with cheats enter the high scores like others.
+
+## Graphics
+
+**Graphics** in the menu (F1) has the options of the same name from **Setup**.
+There they need a new race, here they act at once, in all views.
+
+| Option | Effect |
+| --- | --- |
+| Rotation | How far the picture tilts in bends |
+| Camera pan | How far the camera turns with the car |
+| Road depth | How far you see |
+| 3D objects | Textures on walls and houses, or plain colors |
+| Road mapping | The same for the road |
+| Dust | Behind driving cars. Spinning wheels always make some. |
+
+Both menus change the same file of the game, `SETUP.CFG`. While **Setup** is
+open, its own choices win when you save there.
 
 ## 3D
 

@@ -82,19 +82,17 @@ static uint8_t button_key(const Input *in, int button)
     case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
         return in->bound[RIGHT];
     case SDL_GAMEPAD_BUTTON_SOUTH:
-        return in->bound[WEAPON];
+        // The choice in all menus except those of a race
+        return SDL_GetAtomicInt(&in->guest->racing) ? in->bound[WEAPON] : KEY_ENTER;
     case SDL_GAMEPAD_BUTTON_EAST:
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
         return in->bound[JUMP];
     case SDL_GAMEPAD_BUTTON_WEST:
         return in->bound[ACCELERATE];
-    case SDL_GAMEPAD_BUTTON_START:
-        // The pause menu of a race, and the choice in all other menus
-        return SDL_GetAtomicInt(&in->guest->racing) ? KEY_ESCAPE : KEY_ENTER;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
         return in->bound[BRAKE];
     case SDL_GAMEPAD_BUTTON_BACK:
-        return KEY_ESCAPE;
+        return KEY_ESCAPE; // The start button opens the menu of the host.
     default:
         return 0;
     }

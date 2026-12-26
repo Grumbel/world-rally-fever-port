@@ -11,7 +11,7 @@ static const char *const tracks[] = {
     "2.2 Utah",   "2.3 Scotland", "2.4 Hawaii", "3.1 Utah",     "3.2 Kyoto",    "3.3 Hawaii",
     "3.4 Italy",  "4.1 France",   "4.2 Kyoto",  "4.3 New York", "4.4 Himalayas"};
 
-const CheatInfo cheat_info[CHEATS] = {
+const ChoiceInfo cheat_info[CHEATS] = {
     [CHEAT_CREDITS] = {"cheat-credits", "Endless credits", 0, 1, 1, 0, switches},
     [CHEAT_FIRST] = {"cheat-first", "Always win", 0, 1, 1, 0, switches},
     [CHEAT_SPEED] = {"cheat-speed", "Your speed", 100, 200, 10, 100, NULL},
@@ -226,6 +226,7 @@ bool cheats_block(Guest *g, uint32_t at)
 {
     switch (at - IMAGE_DELTA) {
     case MOVE_CARS:
+        graphics_frame(g);
         start_frame(g);
         return false;
     case TOP_SPEED_SLOPE:
