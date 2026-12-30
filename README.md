@@ -26,10 +26,10 @@ nix run . -- "/path/to/World Rally Fever"
 
 - `--skip-intro` skips the logos and the intro. Esc skips the intro, but not the
   first two logos. In the main menu it quits.
-- F1 pauses the game and opens a menu with [saved states](#saved-states),
+- F12 pauses the game and opens a menu with [saved states](#saved-states),
   [cheats](#cheats), [graphics](#graphics), the picture and the volume. On a
   gamepad it is the Start button.
-- Press Alt+Enter to toggle fullscreen.
+- Press F11 or Alt+Enter to toggle fullscreen.
 - `--gles2` uses OpenGL ES 2.0 instead of OpenGL 3.3.
 - The controls are listed in [key bindings](docs/keybindings.md).
 
@@ -45,7 +45,7 @@ choice in **Setup** stays.
 ## Saved states
 
 A state keeps the whole game at any moment, also in the middle of a race.
-In the menu (F1), **Save** makes a new one or replaces one from the list,
+In the menu (F12), **Save** makes a new one or replaces one from the list,
 and **Load** goes back to one. The newest comes first, and each shows its
 picture. F5 saves at once and F9 loads that. This quick save has its own place
 and leaves the others alone.
@@ -60,7 +60,7 @@ line go first.
 
 ## Cheats
 
-**Cheats** in the menu (F1) makes the game easier. All are off at first, can
+**Cheats** in the menu (F12) makes the game easier. All are off at first, can
 change during a race and stay for the next start.
 
 | Cheat | Effect |
@@ -80,7 +80,7 @@ Scores from races with cheats enter the high scores like others.
 
 ## Graphics
 
-**Graphics** in the menu (F1) has the options of the same name from **Setup**.
+**Graphics** in the menu (F12) has the options of the same name from **Setup**.
 There they need a new race, here they act at once, in all views.
 
 | Option | Effect |
@@ -104,10 +104,11 @@ nix run . -- --view side-by-side
 
 `--vr` shows the game on a virtual screen, 3.2 m wide and 3 m away, in an
 OpenXR headset. Races have depth behind the screen. Menus are flat. The
-runtime has to be active before the start. Press F11 to move the runtime's
+runtime has to be active before the start. Press Ctrl+R to move the runtime's
 origin to where you look.
 
-`--view` selects the picture in the window, and F12 switches between them:
+`--view` selects the picture in the window, as does **Races** in the menu. Alt+G switches
+between `original` and the last other one:
 
 - `original`: the 320×200 pixels of the game
 - `native`: races drawn at the resolution of the window

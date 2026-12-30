@@ -283,12 +283,14 @@ static bool host_event(Host *h, const SDL_Event *e)
     case SDL_SCANCODE_RETURN:
         if (!(e->key.mod & SDL_KMOD_ALT))
             return false;
+        // Falls through
+    case SDL_SCANCODE_F11:
         if (!e->key.repeat) {
             h->settings.fullscreen = !h->settings.fullscreen;
             act(h, MENU_CHANGED);
         }
         return true;
-    case SDL_SCANCODE_F1:
+    case SDL_SCANCODE_F12:
         if (!e->key.repeat)
             show_menu(h, !h->menu.open);
         return true;
@@ -308,14 +310,21 @@ static bool host_event(Host *h, const SDL_Event *e)
         else
             menu_message(&h->menu, "No quick save yet, F5 makes one");
         return true;
-    case SDL_SCANCODE_F11:
-        if (!h->vr)
+    case SDL_SCANCODE_R:
+        if (!h->vr || !(e->key.mod & SDL_KMOD_CTRL))
             return false;
         vr_recenter(h->vr);
         return true;
-    case SDL_SCANCODE_F12:
+    case SDL_SCANCODE_G:
+        if (!(e->key.mod & SDL_KMOD_ALT))
+            return false;
         if (!e->key.repeat) {
-            h->settings.view = (h->settings.view + 1) % VIEWS;
+            // Back to the new view that was on last
+            static View last = VIEW_NATIVE;
+            View now = h->settings.view;
+            if (now)
+                last = now;
+            h->settings.view = now ? 0 : last;
             act(h, MENU_CHANGED);
         }
         return true;
