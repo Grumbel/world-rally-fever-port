@@ -64,6 +64,7 @@
             makeFlags = [ "PREFIX=$(out)" "VERSION=${version}" ];
             enableParallelBuilding = true;
             doCheck = true;
+            postInstall = (import ./nix/launcher.nix { inherit pkgs; game = "wrf"; }).install;
             # OpenXR runtimes look for these by name.
             postFixup = ''
               patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \

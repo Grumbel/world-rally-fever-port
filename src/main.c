@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "app_icon.h"
 #include "bytes.h"
 #include "display.h"
 #include "guest.h"
@@ -144,6 +145,7 @@ static bool open_window(Host *h)
                          SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!h->window || !(h->gl = SDL_GL_CreateContext(h->window)))
         return false;
+    app_icon_set(h->window);
     SDL_GL_SetSwapInterval(1);
     report_video(h->window);
     return (display_init(h->es) && stereo_init(h->es)) || SDL_SetError("Cannot set up OpenGL");
@@ -517,6 +519,7 @@ static int run(Host *h, const char *root, const Settings *given)
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (h->in_vr)
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    SDL_SetAppMetadata("World Rally Fever", WRF_VERSION, "wrf");
     if (!SDL_Init(h->headless ? SDL_INIT_AUDIO : SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
         (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings, h->savestates)))) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
