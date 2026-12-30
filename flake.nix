@@ -9,6 +9,11 @@
   outputs = { self, nixpkgs, ... }:
     let
       forLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+      versionBase = nixpkgs.lib.fileContents ./VERSION;
+      version =
+        if nixpkgs.lib.hasInfix "-dev" versionBase
+        then "${versionBase}.${toString (self.revCount or 0)}+g${self.shortRev or self.dirtyShortRev or "dirty"}"
+        else versionBase;
     in {
       devShells = forLinux (system:
         let pkgs = nixpkgs.legacyPackages.${system};
@@ -26,7 +31,11 @@
         });
 
       checks = forLinux (system: {
-        inherit (self.packages.${system}) wrf extract assets dosbox;
+        inherit (self.packages.${system}) wrf extract assets wrf-dosbox;
+        version = nixpkgs.legacyPackages.${system}.runCommand "wrf-version" { } ''
+          test "$(${self.packages.${system}.wrf}/bin/wrf --version)" = "wrf ${version}"
+          touch $out
+        '';
       });
 
       packages = forLinux (system:
@@ -35,7 +44,7 @@
         in rec {
           wrf = pkgs.stdenv.mkDerivation {
             pname = "wrf";
-            version = "0.1.0";
+            inherit version;
             src = pkgs.lib.fileset.toSource {
               root = ./.;
               fileset = pkgs.lib.fileset.unions [ ./src ./tests/unit.c ];
@@ -44,7 +53,7 @@
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.sdl3 pkgs.libepoxy pkgs.openxr-loader pkgs.libx11 ];
-            makeFlags = [ "PREFIX=$(out)" ];
+            makeFlags = [ "PREFIX=$(out)" "VERSION=${version}" ];
             enableParallelBuilding = true;
             doCheck = true;
             # OpenXR runtimes look for these by name.
@@ -58,7 +67,7 @@
             };
           };
 
-          dosbox = pkgs.writeShellApplication {
+          wrf-dosbox = pkgs.writeShellApplication {
             name = "wrf-dosbox";
             runtimeInputs = [ pkgs.coreutils pkgs.dosbox-x ];
             text = builtins.readFile ./tools/dosbox.sh;

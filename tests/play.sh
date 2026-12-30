@@ -33,15 +33,15 @@ scene france "2500 9000 14000" --demo 02 & pids+=($!)
         # The same pictures again, from another program
         scene loaded "9000 14000" --demo 02 --load-state "$out/state.wrf"
 } & pids+=($!)
-scene lose "5000 14000 19700 22000 27000" --menu --replay "$here/lose.txt" & pids+=($!)
+scene lose "5000 14000 19700 22000 27000" --skip-intro --replay "$here/lose.txt" & pids+=($!)
 # Every cheat that a short race shows, on a track of another cup
-scene cheats "10500 24000 34000" --menu --replay "$here/cheats.txt" --set cheat-track=16 \
+scene cheats "10500 24000 34000" --skip-intro --replay "$here/cheats.txt" --set cheat-track=16 \
     --set cheat-credits=1 --set cheat-speed=150 --set cheat-rivals=60 --set cheat-cars=1 \
     --set cheat-obstacles=1 --set cheat-recovery=1 --set cheat-shield=1 --set cheat-weapon=2 & pids+=($!)
 # The only program that reads the keyboard with an interrupt
-scene setup "7000 11000 16000" --menu --replay "$here/setup.txt" & pids+=($!)
+scene setup "7000 11000 16000" --skip-intro --replay "$here/setup.txt" & pids+=($!)
 # Every option for graphics, changed from the one in SETUP.CFG
-scene graphics "20300 24000" --menu --replay "$here/cheats.txt" --set graphics-rotation=0 \
+scene graphics "20300 24000" --skip-intro --replay "$here/cheats.txt" --set graphics-rotation=0 \
     --set graphics-pan=1 --set graphics-depth=1 --set graphics-objects=0 --set graphics-road=0 \
     --set graphics-dust=0 & pids+=($!)
 scene credits "1500 6000" --run CREDITS/CREDITS.EXE & pids+=($!)

@@ -492,6 +492,8 @@ static int run(Host *h, const char *root, const Settings *given)
         h->settings.depth = given->depth;
     if (given->wide >= 0)
         h->settings.wide = given->wide;
+    if (given->fullscreen >= 0)
+        h->settings.fullscreen = given->fullscreen;
     load_graphics(h);
     for (int i = 0; i < h->given_count; i++)
         if (!settings_set(&h->settings, h->given[i].name, h->given[i].value)) {
@@ -574,11 +576,12 @@ int main(int argc, char **argv)
     h.guest.trace = getenv("WRF_TRACE") != NULL;
     user_dirs_init("wrf");
     bool show_paths = false;
-    Settings given = {.view = -1, .depth = -1, .wide = -1};
+    Settings given = {.view = -1, .depth = -1, .wide = -1, .fullscreen = -1};
     static const char usage[] =
         "Usage: wrf [OPTIONS] [GAME_DIRECTORY]\n"
         "Run World Rally Fever from a GOG installation (default: local/World Rally Fever).\n"
-        "  --size WxH          Size of the window\n"
+        "  -g, --geometry WxH  Size of the window\n"
+        "  -f, --fullscreen    Start in full screen\n"
         "  --gles2             Use OpenGL ES 2.0 instead of OpenGL 3.3\n"
         "  --view VIEW         Show races as original, native, side-by-side or anaglyph\n"
         "  --depth PERCENT     Strength of the 3D effect (default: 100)\n"
@@ -587,8 +590,10 @@ int main(int argc, char **argv)
         "  --config-dir DIR    Keep the settings here instead of $XDG_CONFIG_HOME/wrf\n"
         "  --state-dir DIR     Keep saves here instead of $XDG_STATE_HOME/wrf\n"
         "  --show-paths        Print these directories and exit\n"
+        "  -h, --help          Print this and exit\n"
+        "  -v, --version       Print the version and exit\n"
         "  --load-state FILE   Continue from a saved state\n"
-        "  --menu              Skip the logos and the intro\n"
+        "  --skip-intro        Skip the logos and the intro\n"
         "Tests:\n"
         "  --run PROGRAM       Run one program of the game, such as CREDITS/CREDITS.EXE\n"
         "  --demo TRACK        Show a race, from 00 to 33: cup and stage\n"
@@ -608,7 +613,13 @@ int main(int argc, char **argv)
             fputs(usage, stdout);
             return 0;
         }
-        if (!strcmp(arg, "--headless"))
+        if (!strcmp(arg, "--version") || !strcmp(arg, "-v")) {
+            puts("wrf " WRF_VERSION);
+            return 0;
+        }
+        if (!strcmp(arg, "--fullscreen") || !strcmp(arg, "-f"))
+            given.fullscreen = true;
+        else if (!strcmp(arg, "--headless"))
             h.headless = true;
         else if (!strcmp(arg, "--gles2"))
             h.es = true;
@@ -616,7 +627,7 @@ int main(int argc, char **argv)
             given.wide = false;
         else if (!strcmp(arg, "--vr"))
             h.in_vr = true;
-        else if (!strcmp(arg, "--menu"))
+        else if (!strcmp(arg, "--skip-intro"))
             h.options.menu = true;
         else if (!strcmp(arg, "--run") && i + 1 < argc)
             h.options.program = argv[++i];
@@ -639,7 +650,7 @@ int main(int argc, char **argv)
                 goto invalid;
         } else if (!strcmp(arg, "--virtual-clock"))
             h.guest.virtual_clock = true;
-        else if (!strcmp(arg, "--size") && i + 1 < argc) {
+        else if ((!strcmp(arg, "--geometry") || !strcmp(arg, "-g")) && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d%c", &h.width, &h.height, &extra) != 2 || h.width < 160 ||
                 h.height < 120 || h.width > 16384 || h.height > 16384)
                 goto invalid;
@@ -680,7 +691,7 @@ int main(int argc, char **argv)
     if (argc - i > 1)
         goto invalid;
     if (show_paths) {
-        user_dirs_show();
+        user_dirs_show(stdout);
         return 0;
     }
     int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", &given);

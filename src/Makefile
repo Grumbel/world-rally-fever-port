@@ -5,6 +5,7 @@ PREFIX ?= /usr/local
 BUILD ?= build
 PACKAGES = sdl3 epoxy openxr x11
 CFLAGS ?= -O2 -g
+VERSION ?= $(shell cat ../VERSION)
 ALL_CFLAGS = -std=gnu17 -Wall -Wextra -MMD -MP $(shell pkg-config --cflags $(PACKAGES)) $(CFLAGS)
 LIBS = $(shell pkg-config --libs $(PACKAGES)) -lm -ldl
 OBJECTS = $(patsubst %.c,$(BUILD)/%.o,$(wildcard *.c))
@@ -15,6 +16,8 @@ $(BUILD)/wrf: $(OBJECTS)
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(BUILD)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
+
+$(BUILD)/main.o: ALL_CFLAGS += -DWRF_VERSION='"$(VERSION)"'
 
 $(BUILD)/unit: ../tests/unit.c $(filter-out $(BUILD)/main.o,$(OBJECTS))
 	$(CC) $(ALL_CFLAGS) -I. $(LDFLAGS) -o $@ $^ $(LIBS)

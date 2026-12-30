@@ -24,7 +24,7 @@ To use an existing GOG installation elsewhere, pass its directory.
 nix run . -- "/path/to/World Rally Fever"
 ```
 
-- `--menu` skips the logos and the intro. Esc skips the intro, but not the
+- `--skip-intro` skips the logos and the intro. Esc skips the intro, but not the
   first two logos. In the main menu it quits.
 - F1 pauses the game and opens a menu with [saved states](#saved-states),
   [cheats](#cheats), [graphics](#graphics), the picture and the volume. On a
@@ -156,7 +156,7 @@ formats](docs/assets.md) describes the files.
 
 ## Reference
 
-`nix run .#dosbox` runs the game in DOSBox-X for comparison.
+`nix run .#wrf-dosbox` runs the game in DOSBox-X for comparison.
 
 [How it works](docs/emulation.md) describes the programs and the
 hardware they use.
