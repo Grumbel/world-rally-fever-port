@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sound.h"
 #include "bytes.h"
+#include "startup_report.h"
 #include <stdio.h>
 
 enum { BASE = 0x220, CD_RATE = 44100, LOW_MEMORY = 0x100000 };
@@ -38,6 +39,7 @@ bool sound_init(Sound *s, const uint8_t *mem)
     s->device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
     if (!s->device)
         return false;
+    report_audio(s->device);
     const SDL_AudioSpec cd = {SDL_AUDIO_S16LE, 2, CD_RATE};
     const SDL_AudioSpec effects = {SDL_AUDIO_U8, 1, 22050};
     s->music = SDL_CreateAudioStream(&cd, NULL);

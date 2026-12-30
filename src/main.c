@@ -10,6 +10,7 @@
 #include "stereo.h"
 #include "user_dirs.h"
 #include "vr.h"
+#include "startup_report.h"
 #include <epoxy/gl.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -144,6 +145,7 @@ static bool open_window(Host *h)
     if (!h->window || !(h->gl = SDL_GL_CreateContext(h->window)))
         return false;
     SDL_GL_SetSwapInterval(1);
+    report_video(h->window);
     return (display_init(h->es) && stereo_init(h->es)) || SDL_SetError("Cannot set up OpenGL");
 }
 
@@ -159,7 +161,7 @@ static void gamepad_device(Host *h, const SDL_Event *e)
     int count = 0;
     SDL_JoystickID *ids = h->gamepad ? NULL : SDL_GetGamepads(&count);
     for (int i = 0; i < count && !h->gamepad; i++)
-        h->gamepad = SDL_OpenGamepad(ids[i]);
+        report_gamepad(h->gamepad = SDL_OpenGamepad(ids[i]));
     SDL_free(ids);
 }
 
@@ -694,6 +696,8 @@ int main(int argc, char **argv)
         user_dirs_show(stdout);
         return 0;
     }
+    report_program("wrf", WRF_VERSION);
+    user_dirs_show(stderr);
     int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", &given);
     guest_destroy(&h.guest);
     if (h.guest.capture)
