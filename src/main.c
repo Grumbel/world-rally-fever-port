@@ -502,6 +502,8 @@ static int run(Host *h, const char *root, const Settings *given)
     graphics_set(g, h->settings.graphics);
     if (h->headless) // Nobody would read the event of a signal.
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    if (h->in_vr)
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(h->headless ? SDL_INIT_AUDIO : SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
         (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings, h->savestates)))) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());

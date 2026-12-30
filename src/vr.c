@@ -57,6 +57,13 @@ static void *native_context(const Vr *vr)
     return vr->egl ? (void *)eglGetCurrentContext() : (void *)glXGetCurrentContext();
 }
 
+/* SteamVR takes errors that are already there for its own. */
+static void forget_errors(void)
+{
+    for (int i = 0; i < 64 && glGetError(); ++i)
+        ;
+}
+
 /* Runtimes may leave another context current. SDL would not notice. */
 static void keep_context(Vr *vr)
 {
@@ -131,6 +138,7 @@ static bool create_session(Vr *vr, bool egl)
         info.next = &x11_binding;
         XFree(configs);
     }
+    forget_errors();
     XrResult result = xrCreateSession(vr->instance, &info, &vr->session);
     keep_context(vr);
     return check(vr, result, "Cannot start VR");
@@ -176,6 +184,7 @@ static bool create_eyes(Vr *vr)
         };
         for (int j = 0; j < IMAGES; ++j)
             eye->images[j].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR;
+        forget_errors();
         if (!check(vr, xrCreateSwapchain(vr->session, &info, &eye->swapchain), "Swapchain") ||
             !check(vr,
                    xrEnumerateSwapchainImages(eye->swapchain, IMAGES, &count,
@@ -216,7 +225,7 @@ Vr *vr_create(SDL_Window *window)
         goto error;
     }
     if (egl && !has_extension(XR_MNDX_EGL_ENABLE_EXTENSION_NAME)) {
-        SDL_SetError("This OpenXR runtime needs SDL_VIDEO_DRIVER=x11 and GLX");
+        SDL_SetError("This OpenXR runtime does not support Wayland windows, update it");
         goto error;
     }
     const char *extensions[] = {XR_KHR_OPENGL_ENABLE_EXTENSION_NAME,
@@ -269,7 +278,8 @@ void vr_destroy(Vr *vr)
 static void handle_events(Vr *vr)
 {
     XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
-    while (xrPollEvent(vr->instance, &event) == XR_SUCCESS) {
+    XrResult result;
+    while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
             vr->lost = true;
         else if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING)
@@ -298,6 +308,9 @@ static void handle_events(Vr *vr)
             }
         }
         event = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
+    }
+    if (XR_FAILED(result)) { // It has crashed.
+        vr->lost = true;
     }
 }
 
@@ -407,6 +420,7 @@ static bool draw_eye(Vr *vr, Eye *eye, const XrView *view, VrDraw draw, void *us
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glFlush();
+    forget_errors();
     return check(vr, xrReleaseSwapchainImage(eye->swapchain, &release), "Release image");
 }
 
@@ -420,6 +434,7 @@ VrResult vr_frame(Vr *vr, VrDraw draw, void *user)
     if (!vr->running)
         return VR_IDLE;
     XrFrameState state = {.type = XR_TYPE_FRAME_STATE};
+    forget_errors();
     if (!check(vr, xrWaitFrame(vr->session, NULL, &state), "Wait for frame") ||
         !check(vr, xrBeginFrame(vr->session, NULL), "Begin frame"))
         return VR_LOST;
@@ -460,6 +475,7 @@ VrResult vr_frame(Vr *vr, VrDraw draw, void *user)
                                 .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
                                 .layerCount = visible,
                                 .layers = layers};
+    forget_errors();
     XrResult result = xrEndFrame(vr->session, &end);
     keep_context(vr);
     if (!check(vr, result, "End frame"))

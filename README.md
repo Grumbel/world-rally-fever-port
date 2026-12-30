@@ -105,8 +105,7 @@ nix run . -- --view side-by-side
 `--vr` shows the game on a virtual screen, 3.2 m wide and 3 m away, in an
 OpenXR headset. Races have depth behind the screen. Menus are flat. The
 runtime has to be active before the start. Press F11 to move the runtime's
-origin to where you look. With a runtime that lacks EGL support, such as
-SteamVR, set `SDL_VIDEO_DRIVER=x11`.
+origin to where you look.
 
 `--view` selects the picture in the window, and F12 switches between them:
 
