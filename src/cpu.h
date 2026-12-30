@@ -101,7 +101,7 @@ uc_err uc_reg_write(uc_engine *uc, int reg, const void *value);
 uc_err uc_reg_read_batch(uc_engine *uc, const int *registers, void **values, int count);
 uc_err uc_reg_write_batch(uc_engine *uc, const int *registers, void *const *values, int count);
 
-/* Not in Unicorn: all that the program can notice of the CPU, but for the memory. To be
+/* All that the program can notice of the CPU, but for the memory. To be
    used while it does not run. What a segment register has loaded is part of it, so
    restoring one does not look at the descriptor tables. */
 typedef struct {
@@ -112,16 +112,19 @@ typedef struct {
     int64_t integer[8];
     uint16_t selector[6], control, status;
     uint8_t exact[8], empty, small;
-} uc_state;
-void uc_save(const uc_engine *uc, uc_state *state);
-void uc_restore(uc_engine *uc, const uc_state *state);
+} uc_context;
+uc_err uc_context_alloc(uc_engine *uc, uc_context **context);
+void uc_context_free(uc_context *context);
+uc_err uc_context_save(uc_engine *uc, uc_context *context);
+uc_err uc_context_restore(uc_engine *uc, const uc_context *context);
 
 uc_err uc_hook_add(uc_engine *uc, uc_hook *hook, int type, void *callback, void *user,
                    uint64_t begin, uint64_t end, ...);
 uc_err uc_hook_del(uc_engine *uc, uc_hook hook); /* For UC_HOOK_CODE and UC_HOOK_MEM_WRITE. */
 
 /* As in Unicorn, begin is a linear address in real mode, but EIP in protected
-   mode. Only with a count does it stop at the linear address until. */
+   mode. Only with a count, of about so many instructions, does it stop at the linear
+   address until, if a block begins there. */
 uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout, size_t count);
 /* From a hook: stops at the end of the block. */
 uc_err uc_emu_stop(uc_engine *uc);

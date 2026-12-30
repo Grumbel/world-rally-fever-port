@@ -71,6 +71,10 @@ struct uc_struct {
     uint32_t debug[8];
 
     uint64_t cycles; /* For RDTSC. */
+    /* For a run with a count */
+    bool limited;
+    uint64_t limit;
+    uint32_t until;
 
     Real st[8];
     unsigned top;
@@ -2347,6 +2351,8 @@ block:
         repeated = 0;
         start = pc;
         c->eip = EIP();
+        if (UNLIKELY(c->limited))
+            c->stop |= c->cycles >= c->limit || c->base[CS] + c->eip == c->until;
         if (single || UNLIKELY(c->stop | (c->other_flags & FLAG_T)))
             return;
         if (c->on_block) {
@@ -2619,7 +2625,8 @@ uc_err uc_reg_write_batch(uc_engine *uc, const int *registers, void *const *valu
     return error;
 }
 
-void uc_save(const uc_engine *uc, uc_state *state) {
+uc_err uc_context_save(uc_engine *uc, uc_context *state)
+{
     memset(state, 0, sizeof *state);
     memcpy(state->r, uc->r, sizeof state->r);
     memcpy(state->base, uc->base, sizeof state->base);
@@ -2644,9 +2651,11 @@ void uc_save(const uc_engine *uc, uc_state *state) {
     state->control = uc->control;
     state->status = uc->status;
     state->small = uc->small;
+    return UC_ERR_OK;
 }
 
-void uc_restore(uc_engine *uc, const uc_state *state) {
+uc_err uc_context_restore(uc_engine *uc, const uc_context *state)
+{
     memcpy(uc->r, state->r, sizeof state->r);
     memcpy(uc->base, state->base, sizeof state->base);
     memcpy(uc->debug, state->debug, sizeof state->debug);
@@ -2670,6 +2679,19 @@ void uc_restore(uc_engine *uc, const uc_state *state) {
     uc->control = state->control;
     uc->status = state->status;
     uc->small = state->small;
+    return UC_ERR_OK;
+}
+
+uc_err uc_context_alloc(uc_engine *uc, uc_context **context)
+{
+    (void)uc;
+    *context = calloc(1, sizeof **context);
+    return *context ? UC_ERR_OK : UC_ERR_NOMEM;
+}
+
+void uc_context_free(uc_context *context)
+{
+    free(context);
 }
 
 /* Accesses from the first to the last address with a hook are slow. */
@@ -2774,26 +2796,22 @@ uc_err uc_hook_del(uc_engine *uc, uc_hook hook)
 uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout, size_t count)
 {
     (void)timeout;
-    const bool counted = count;
     uc->eip = uc->is_protected ? (uint32_t)begin : (uint16_t)(begin - uc->base[CS]);
     uc->stop = false;
     uc->error = UC_ERR_OK;
+    uc->limited = count;
+    uc->limit = uc->cycles + count;
+    uc->until = (uint32_t)until;
     while (!uc->stop && !uc->error) {
-        if (!counted && !(uc->other_flags & FLAG_T)) {
-            execute(uc, false);
-            continue;
-        }
         const bool step = uc->other_flags & FLAG_T;
         uc->interrupted = false;
-        execute(uc, true);
+        execute(uc, step);
         if (step && !uc->interrupted && !uc->error) {
             if (uc->on_interrupt)
                 uc->on_interrupt(uc, 1, uc->interrupt_user);
             else
                 uc->error = UC_ERR_EXCEPTION;
         }
-        if (counted && (!--count || uc->base[CS] + uc->eip == (uint32_t)until))
-            break;
     }
     return uc->error;
 }
