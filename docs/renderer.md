@@ -47,7 +47,7 @@ takes the picture apart:
 The sky, the ground, the shadow of the car and the text drawn before the
 tilt are layers as well. The display is separated from the video memory in
 the same way. Walls and gates have a depth at each of their four corners.
-`tests/play.sh` with `--view native` proves that the game's pictures stay
+`tests/play.sh` proves that the game's pictures stay
 the same. Capturing adds about 8% to the time of the emulator and only
 runs for a view that needs it.
 

@@ -595,6 +595,8 @@ int main(int argc, char **argv)
         "  -f, --fullscreen    Start in full screen\n"
         "  --gles2             Use OpenGL ES 2.0 instead of OpenGL 3.3\n"
         "  --view VIEW         Show races as original, native, side-by-side or anaglyph\n"
+        "                      (default: native)\n"
+        "  --original          The same as --view original; Alt+G switches\n"
         "  --depth PERCENT     Strength of the 3D effect (default: 100)\n"
         "  --narrow            Keep races at 4:3 in a wide window\n"
         "  --vr                Show the game on a screen in an OpenXR headset\n"
@@ -634,6 +636,8 @@ int main(int argc, char **argv)
             h.headless = true;
         else if (!strcmp(arg, "--gles2"))
             h.es = true;
+        else if (!strcmp(arg, "--original"))
+            given.view = VIEW_ORIGINAL;
         else if (!strcmp(arg, "--narrow"))
             given.wide = false;
         else if (!strcmp(arg, "--vr"))

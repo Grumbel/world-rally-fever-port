@@ -7,6 +7,7 @@
 #include <string.h>
 
 const Settings settings_default = {
+    .view = VIEW_NATIVE,
     .depth = 100,
     .wide = 1,
     .music = LOUDEST,

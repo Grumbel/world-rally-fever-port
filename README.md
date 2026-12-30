@@ -110,8 +110,8 @@ origin to where you look.
 `--view` selects the picture in the window, as does **Races** in the menu. Alt+G switches
 between `original` and the last other one:
 
-- `original`: the 320×200 pixels of the game
-- `native`: races drawn at the resolution of the window
+- `native`, the default: races drawn at the resolution of the window
+- `original`: the 320×200 pixels of the game, also `--original`
 - `side-by-side`: one half for each eye, for 3D displays
 - `anaglyph`: for red and cyan glasses
 
@@ -134,9 +134,9 @@ tests/play.sh /tmp/wrf-build/wrf "local/World Rally Fever"
 the debugger; the files go to `/tmp/wrf-build` or `$WRF_BUILD_DIR`.
 
 `tests/play.sh` plays fixed scenes and compares pictures. It needs the
-game, so `nix flake check` leaves it out. With `--view native` at the end
-it checks that taking races apart for 3D leaves the game's own pictures
-unchanged. These options help with tests:
+game, so `nix flake check` leaves it out. The pictures are the game's
+own, so it also checks that taking races apart for 3D leaves them unchanged;
+`--original` at the end leaves that out. These options help with tests:
 
 - `--headless --virtual-clock` runs without a window, as fast as possible.
   Every run gives the same pictures.

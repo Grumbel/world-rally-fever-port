@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Play fixed scenes on the virtual clock and compare the pictures.
 # play.sh [--update] WRF GAME [OPTION...]
-# The pictures stay the same with --view native, which takes races apart.
+# The pictures stay the same with and without --original, which does not take
+# races apart.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
