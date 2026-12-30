@@ -335,8 +335,6 @@ static void transfer(Guest *g, Regs *r, bool out)
         fail(r, DENIED);
         return;
     }
-    if (!out) // The CPU caches translated code, and overlays may replace it.
-        uc_ctl_remove_cache(g->cpu, data - g->mem, data - g->mem + size);
     if (r->real)
         set_low(&r->eax, done);
     else

@@ -3,13 +3,13 @@
 #include "capture.h"
 #include "cd.h"
 #include "cheats.h"
+#include "cpu.h"
 #include "dos.h"
 #include "graphics.h"
 #include "regs.h"
 #include "screen.h"
 #include "sound.h"
 #include <SDL3/SDL.h>
-#include <unicorn/unicorn.h>
 
 /* The programs are linked at 64 KiB. They move up by IMAGE_DELTA, which
    leaves the first megabyte to DOS and the video memory. */

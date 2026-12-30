@@ -34,16 +34,14 @@ runs and jumps ahead when a program waits. Once per frame it waits for
 the wall clock. If the host stays behind, the guest gets a slower CPU and
 the game skips frames, as on an old PC. It catches up with a few slow frames.
 
-A race should take less than a frame of 14 ms on the host. Three things
-matter for that:
+A race should take less than a frame of 14 ms on the host. `scaler.c` helps:
+it replaces `58048` and `57273`, which write a new program for each picture of
+a car or effect. The pixels are the same as those of the game.
 
-- `nix/unicorn-fast-writes.patch`: Unicorn checks every write to
-  executable memory for changes to code. The patch limits this to pages
-  that have code.
-- No memory hook may cover the RAM, or each write takes the slow path again.
-- `scaler.c` replaces `58048` and `57273`, which write a new program for
-  each picture of a car or effect. Translating those took longer than the
-  rest of the game. The pixels are the same as those of the game.
+`cpu.c` is an interpreter that comes from JetFighter123. It calls `block()`
+after every jump, with the size of the code that ran. Repeated string
+instructions count once for each round: the title and the races time a copy to
+the video memory with the timer, and divide by the result.
 
 ## Saved states
 

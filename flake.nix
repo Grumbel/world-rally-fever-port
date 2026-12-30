@@ -31,14 +31,6 @@
       packages = forLinux (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          unicorn = pkgs.unicorn.overrideAttrs (old: {
-            patches = (old.patches or [ ]) ++ [
-              ./nix/unicorn-x86-interrupt.patch
-              ./nix/unicorn-fast-writes.patch
-            ];
-            # Unicorn’s memory test opens an ARM64 engine.
-            cmakeFlags = old.cmakeFlags ++ [ "-DUNICORN_ARCH=x86;aarch64" ];
-          });
         in rec {
           wrf = pkgs.stdenv.mkDerivation {
             pname = "wrf";
@@ -50,7 +42,7 @@
             sourceRoot = "source/src";
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ pkgs.sdl3 pkgs.libepoxy pkgs.openxr-loader pkgs.libx11 unicorn ];
+            buildInputs = [ pkgs.sdl3 pkgs.libepoxy pkgs.openxr-loader pkgs.libx11 ];
             makeFlags = [ "PREFIX=$(out)" ];
             enableParallelBuilding = true;
             doCheck = true;
@@ -59,7 +51,10 @@
               patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
                 $out/bin/wrf
             '';
-            meta.mainProgram = "wrf";
+            meta = {
+              mainProgram = "wrf";
+              license = pkgs.lib.licenses.gpl3Plus;
+            };
           };
 
           dosbox = pkgs.writeShellApplication {

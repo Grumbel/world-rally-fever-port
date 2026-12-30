@@ -1,7 +1,7 @@
 # World Rally Fever on Linux
 
-The Linux host runs the original programs of World Rally Fever in the
-Unicorn CPU emulator. C code handles the calls to DOS and the DOS
+The Linux host runs the original programs of World Rally Fever in its
+own CPU emulator. C code handles the calls to DOS and the DOS
 extender, the timer, VGA and Sound Blaster hardware, and the CD with its
 music. SDL3 plays audio and handles the keyboard and gamepad. OpenGL 3.3
 or GLES2 shows the picture. Races can also appear in 3D and at the

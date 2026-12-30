@@ -394,11 +394,14 @@ static bool waits(const uint8_t *p, uint32_t size)
            jump[1] == (uint8_t)-size;
 }
 
+/* Before the block at pc. The size is that of the block before, to which the
+   last instruction adds about three bytes, or two if it waits. */
 static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
 {
     Guest *g = user;
-    g->now += size * g->speed / 256;
-    if (pc == g->last_block && g->flat && waits(g->mem + pc, size) && g->next_event > g->now)
+    if (size || g->last_block)
+        g->now += (size + 3) * g->speed / 256;
+    if (pc == g->last_block && g->flat && waits(g->mem + pc, size + 2) && g->next_event > g->now)
         g->now = g->next_event;
     g->last_block = pc;
     if (pc == g->scaler && pc && scaler_run(g, pc)) {
@@ -430,24 +433,17 @@ static void block(uc_engine *cpu, uint64_t pc, uint32_t size, void *user)
     }
 }
 
-/* Called for addresses outside of the memory only. A hook that covers the
-   memory would slow down every write.
-   There is no memory protection. A race starts with null pointers to cars
-   and reads far behind the memory, where a real bus returns ones. */
-static bool open_bus(uc_engine *cpu, uc_mem_type type, uint64_t at, int size, int64_t value,
-                     void *user)
+/* Called for addresses outside of the memory only. There is no memory
+   protection. A race starts with null pointers to cars and reads far behind
+   the memory, where a real bus returns ones. */
+static bool open_bus(uc_engine *cpu, uc_mem_type type, uint32_t at, void *user)
 {
     Guest *g = user;
-    static uint8_t page[4096];
-    (void)size;
-    (void)value;
-    if (type != UC_MEM_READ_UNMAPPED && type != UC_MEM_WRITE_UNMAPPED)
-        return false;
+    (void)cpu;
     if (g->trace)
-        fprintf(stderr, "%s: no memory at %08x\n", g->program, (unsigned)at);
-    memset(page, 0xff, sizeof page);
-    return uc_mem_map(cpu, at & ~4095ull, 4096, UC_PROT_READ | UC_PROT_WRITE) == UC_ERR_OK &&
-           uc_mem_write(cpu, at & ~4095ull, page, sizeof page) == UC_ERR_OK;
+        fprintf(stderr, "%s: no memory at %08x for a %s\n", g->program, (unsigned)at,
+                type == UC_MEM_READ_UNMAPPED ? "read" : "write");
+    return true;
 }
 
 static void enter_interrupt(Guest *g)
@@ -490,8 +486,7 @@ uc_err guest_open_cpu(Guest *g, bool flat)
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_INTR, interrupt, g, 1, 0)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_INSN, in_port, g, 1, 0, UC_X86_INS_IN)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_INSN, out_port, g, 1, 0, UC_X86_INS_OUT)) ||
-        (e = uc_hook_add(g->cpu, &hook, UC_HOOK_MEM_READ_UNMAPPED | UC_HOOK_MEM_WRITE_UNMAPPED,
-                         open_bus, g, RAM_SIZE, UINT32_MAX)) ||
+        (e = uc_hook_add(g->cpu, &hook, UC_HOOK_MEM_UNMAPPED, open_bus, g, 1, 0)) ||
         (e = uc_hook_add(g->cpu, &hook, UC_HOOK_BLOCK, block, g, 1, 0)))
         return e;
     const uc_x86_mmr gdt = {.base = GDT, .limit = SELECTORS * 8 - 1};
