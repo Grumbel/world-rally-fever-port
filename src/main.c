@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app_icon.h"
+#include "game_data.h"
 #include "bytes.h"
 #include "display.h"
 #include "guest.h"
@@ -475,6 +476,18 @@ static void configure(void *user)
         SDL_SetAtomicInt(&h->configured, 1);
 }
 
+static bool is_game(const char *path, void *user)
+{
+    (void)user;
+    static Cd cd;
+    char cue[1100];
+    snprintf(cue, sizeof cue, "%.1000s/WRF.DAT", path);
+    bool found = cd_open(&cd, cue);
+    if (found)
+        cd_close(&cd);
+    return found;
+}
+
 static int run(Host *h, const char *root, const Settings *given)
 {
     Guest *g = &h->guest;
@@ -593,7 +606,8 @@ int main(int argc, char **argv)
     Settings given = {.view = -1, .depth = -1, .wide = -1, .fullscreen = -1};
     static const char usage[] =
         "Usage: wrf [OPTIONS] [GAME_DIRECTORY]\n"
-        "Run World Rally Fever from a GOG installation (default: local/World Rally Fever).\n"
+        "Run World Rally Fever from a GOG installation. Without it, use $WRF_DATA\n"
+        "or ask for it in a window, and remember the answer.\n"
         "  -g, --geometry WxH  Size of the window\n"
         "  -f, --fullscreen    Start in full screen\n"
         "  --gles2             Use OpenGL ES 2.0 instead of OpenGL 3.3\n"
@@ -714,7 +728,25 @@ int main(int argc, char **argv)
     }
     report_program("wrf", WRF_VERSION);
     user_dirs_show(stderr);
-    int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", &given);
+    char *found = NULL;
+    if (i == argc) {
+        SDL_SetAppMetadata("World Rally Fever", WRF_VERSION, "wrf");
+        const GameData wanted = {
+            .title = "World Rally Fever",
+            .expected = "Choose the directory where the version from GOG is installed. "
+                        "It has the file WRF.DAT.",
+            .variable = "WRF_DATA",
+            .settings = user_dir(USER_CONFIG),
+            .key = "game",
+            .fullscreen = given.fullscreen > 0,
+            .valid = is_game,
+        };
+        const char *const places[] = {"local/World Rally Fever", NULL};
+        if (!(found = game_data_find(&wanted, places, !h.headless && !h.replayed)))
+            return 1;
+    }
+    int result = run(&h, found ? found : argv[i], &given);
+    SDL_free(found);
     guest_destroy(&h.guest);
     if (h.guest.capture)
         capture_destroy(h.guest.capture);

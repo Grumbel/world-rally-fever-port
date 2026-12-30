@@ -24,6 +24,9 @@ To use an existing GOG installation elsewhere, pass its directory.
 nix run . -- "/path/to/World Rally Fever"
 ```
 
+Without a directory, the port uses `$WRF_DATA` or `local/World Rally Fever`, or
+asks for the directory in a window and remembers it.
+
 - `--skip-intro` skips the logos and the intro. Esc skips the intro, but not the
   first two logos. In the main menu it quits.
 - F12 pauses the game and opens a menu with [saved states](#saved-states),
