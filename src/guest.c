@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "guest.h"
 #include "bytes.h"
 #include "exe.h"

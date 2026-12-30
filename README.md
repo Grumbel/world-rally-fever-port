@@ -161,3 +161,8 @@ formats](docs/assets.md) describes the files.
 
 [How it works](docs/emulation.md) describes the programs and the
 hardware they use.
+
+## License
+
+GPL-3.0-or-later, see [LICENSES](LICENSES). The original game is not part of this
+repository and stays under its own license.

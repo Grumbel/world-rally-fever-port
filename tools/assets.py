@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Extract the files on the CD of World Rally Fever, and convert its pictures
 to PNG and its music to WAV. docs/assets.md describes the formats."""
 

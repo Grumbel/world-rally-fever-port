@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Play fixed scenes on the virtual clock and compare the pictures.
 # play.sh [--update] WRF GAME [OPTION...]
 # The pictures stay the same with --view native, which takes races apart.
