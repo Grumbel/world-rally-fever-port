@@ -16,27 +16,35 @@
         else versionBase;
     in {
       devShells = forLinux (system:
-        let pkgs = nixpkgs.legacyPackages.${system};
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          dev = import ./nix/dev-commands.nix {
+            inherit pkgs;
+            game = "wrf";
+            libraries = [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
+            build = ''
+              make -C "$source/src" BUILD="$build" -j"''${NIX_BUILD_CORES:-8}" "$@"
+            '';
+          };
         in {
           default = pkgs.mkShell {
             inputsFrom = [ self.packages.${system}.wrf ];
-            packages = [
+            inherit (dev) shellHook;
+            packages = dev.packages ++ [
               pkgs.innoextract
               pkgs.nasm
               pkgs.imagemagick
-              pkgs.gdb
               (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow ]))
             ];
           };
         });
 
-      checks = forLinux (system: {
-        inherit (self.packages.${system}) wrf extract assets wrf-dosbox;
-        version = nixpkgs.legacyPackages.${system}.runCommand "wrf-version" { } ''
-          test "$(${self.packages.${system}.wrf}/bin/wrf --version)" = "wrf ${version}"
-          touch $out
-        '';
-      });
+      checks = forLinux (system:
+        let pkgs = nixpkgs.legacyPackages.${system};
+        in self.packages.${system} // import ./nix/checks.nix {
+          inherit pkgs self version;
+          programs = { wrf = self.packages.${system}.wrf; };
+        });
 
       packages = forLinux (system:
         let

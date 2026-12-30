@@ -123,10 +123,14 @@ Menus, the intro and the headset are always 4:3.
 ## Development
 
 ```sh
-nix develop -c make -C src -j8
-nix develop -c make -C src check
-nix develop -c tests/play.sh src/build/wrf "local/World Rally Fever"
+nix develop
+wrf-run "local/World Rally Fever"
+make -C src check
+tests/play.sh /tmp/wrf-build/wrf "local/World Rally Fever"
 ```
+
+`wrf-build` builds, `wrf-run` builds and starts it and `wrf-run-gdb` does so in
+the debugger; the files go to `/tmp/wrf-build` or `$WRF_BUILD_DIR`.
 
 `tests/play.sh` plays fixed scenes and compares pictures. It needs the
 game, so `nix flake check` leaves it out. With `--view native` at the end
