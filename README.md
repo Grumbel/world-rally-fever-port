@@ -34,9 +34,9 @@ nix run . -- "/path/to/World Rally Fever"
 - The controls are listed in [key bindings](docs/keybindings.md).
 
 The host reads the game directory as drive C and the CD image in it as
-drive D. It redirects writes to `wrf-saves/` inside the installation,
-keeping changes separate from the original files. Use `--saves DIR` for
-another location.
+drive D. It redirects writes to `~/.local/state/wrf/files/`
+(`$XDG_STATE_HOME`), so the installation never changes. `--state-dir DIR`
+is for another location, and `--show-paths` prints them all.
 
 The original settings play effects with 8 bits at 22 kHz. On the first
 start the host changes them to a Sound Blaster 16 at 44 kHz. Your own
@@ -50,12 +50,12 @@ and **Load** goes back to one. The newest comes first, and each shows its
 picture. F5 saves at once and F9 loads that. This quick save has its own place
 and leaves the others alone.
 
-States are `state-1.wrf` to `state-99.wrf` in the directory for changes, with
+States are `state-1.wrf` to `state-99.wrf` in `~/.local/state/wrf/savestates/`, with
 3 to 4 MB each, and `state-0.wrf` is the quick save. `--load-state FILE` starts with one. High scores and the
 choices in **Setup** are files of the game and stay as they are. A later
 version of the host may refuse old states.
 
-The menu keeps its settings in `settings.txt` there. Options on the command
+The menu keeps its settings in `~/.config/wrf/config`. Options on the command
 line go first.
 
 ## Cheats
@@ -141,7 +141,7 @@ unchanged. These options help with tests:
   ignores a connected gamepad, which would end a `--demo`.
 - `--demo 32` shows a race: cup 0 to 3 and stage 0 to 3.
 - `--save-state MS FILE` saves a state, `--load-state FILE` continues it.
-- `--set cheat-speed=150` changes a setting, with the names of `settings.txt`.
+- `--set cheat-speed=150` changes a setting, with the names of that file.
 - `--run CREDITS/CREDITS.EXE` runs a single program.
 - `WRF_TRACE=1` prints programs, files and music.
 

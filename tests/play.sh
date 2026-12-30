@@ -20,7 +20,7 @@ scene() {
     local name=$1 times=$2 t snapshots=()
     shift 2
     for t in $times; do snapshots+=(--snapshot "$t" "$out/$name-$t.png"); done
-    timeout -s KILL 90 "$wrf" --headless --virtual-clock --saves "$out/$name" \
+    timeout -s KILL 90 "$wrf" --headless --virtual-clock --config-dir "$out/$name/config" --state-dir "$out/$name" \
         "${snapshots[@]}" "${options[@]}" "$@" "$game" > "$out/$name.log" 2>&1 ||
         { echo "$name failed:"; cat "$out/$name.log"; return 1; }
 }

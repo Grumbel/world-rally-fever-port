@@ -8,6 +8,7 @@
 #include "menu.h"
 #include "replay.h"
 #include "stereo.h"
+#include "user_dirs.h"
 #include "vr.h"
 #include <epoxy/gl.h>
 #include <errno.h>
@@ -43,7 +44,7 @@ typedef struct {
         int value;
     } given[32]; // Settings from the command line
     int given_count;
-    char settings_path[1100];
+    char settings_path[1100], savestates[1100];
     bool changed; // The settings differ from the file.
     Menu menu;
     Request request;
@@ -461,15 +462,16 @@ static void configure(void *user)
         SDL_SetAtomicInt(&h->configured, 1);
 }
 
-static int run(Host *h, const char *root, const char *saves, const Settings *given)
+static int run(Host *h, const char *root, const Settings *given)
 {
     Guest *g = &h->guest;
     char cue[1100];
     snprintf(g->dos.root, sizeof g->dos.root, "%s", root);
-    if (saves)
-        snprintf(g->dos.saves, sizeof g->dos.saves, "%s", saves);
-    else
-        snprintf(g->dos.saves, sizeof g->dos.saves, "%.1000s/wrf-saves", root);
+    const char *config_dir = user_dir(USER_CONFIG), *state_dir = user_dir(USER_STATE);
+    if (!config_dir || !state_dir)
+        return 1;
+    snprintf(g->dos.saves, sizeof g->dos.saves, "%.1000s/files", state_dir);
+    snprintf(h->savestates, sizeof h->savestates, "%.1000s/savestates", state_dir);
     snprintf(cue, sizeof cue, "%s/WRF.DAT", root);
     if (!cd_open(&h->cd, cue)) {
         fprintf(stderr,
@@ -478,12 +480,10 @@ static int run(Host *h, const char *root, const char *saves, const Settings *giv
                 root);
         return 1;
     }
-    if (mkdir(g->dos.saves, 0777) && errno != EEXIST) {
-        perror(g->dos.saves);
+    if (!user_dir_create(config_dir) || !user_dir_create(g->dos.saves) || !user_dir_create(h->savestates))
         return 1;
-    }
     h->settings = settings_default;
-    snprintf(h->settings_path, sizeof h->settings_path, "%s/settings.txt", g->dos.saves);
+    snprintf(h->settings_path, sizeof h->settings_path, "%.1000s/config", config_dir);
     if (!h->replayed)
         settings_load(&h->settings, h->settings_path);
     if (given->view >= 0)
@@ -503,7 +503,7 @@ static int run(Host *h, const char *root, const char *saves, const Settings *giv
     if (h->headless) // Nobody would read the event of a signal.
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (!SDL_Init(h->headless ? SDL_INIT_AUDIO : SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
-        (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings, g->dos.saves)))) {
+        (!h->headless && (!open_window(h) || !menu_init(&h->menu, &h->settings, h->savestates)))) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
@@ -570,7 +570,8 @@ int main(int argc, char **argv)
     h.width = 960;
     h.height = 720;
     h.guest.trace = getenv("WRF_TRACE") != NULL;
-    const char *saves = NULL;
+    user_dirs_init("wrf");
+    bool show_paths = false;
     Settings given = {.view = -1, .depth = -1, .wide = -1};
     static const char usage[] =
         "Usage: wrf [OPTIONS] [GAME_DIRECTORY]\n"
@@ -581,7 +582,9 @@ int main(int argc, char **argv)
         "  --depth PERCENT     Strength of the 3D effect (default: 100)\n"
         "  --narrow            Keep races at 4:3 in a wide window\n"
         "  --vr                Show the game on a screen in an OpenXR headset\n"
-        "  --saves DIR         Keep changes here instead of wrf-saves in the game\n"
+        "  --config-dir DIR    Keep the settings here instead of $XDG_CONFIG_HOME/wrf\n"
+        "  --state-dir DIR     Keep saves here instead of $XDG_STATE_HOME/wrf\n"
+        "  --show-paths        Print these directories and exit\n"
         "  --load-state FILE   Continue from a saved state\n"
         "  --menu              Skip the logos and the intro\n"
         "Tests:\n"
@@ -591,7 +594,7 @@ int main(int argc, char **argv)
         "  --virtual-clock     Run as fast as possible, always with the same result\n"
         "  --save-state MS FILE\n"
         "                      Save a state at this time\n"
-        "  --set NAME=NUMBER   Change a setting, with the names of settings.txt\n"
+        "  --set NAME=NUMBER   Change a setting, with the names of the config file\n"
         "  --replay FILE       Read input from a file\n"
         "  --snapshot MS PNG   Save the original picture. The last one exits.\n"
         "  --screenshot PNG    Save the window on exit\n";
@@ -653,8 +656,10 @@ int main(int argc, char **argv)
                 goto invalid;
             *value = 0;
             h.given[h.given_count++].name = argv[i];
-        } else if (!strcmp(arg, "--saves") && i + 1 < argc)
-            saves = argv[++i];
+        } else if (i + 1 < argc && user_dirs_option(arg, argv[i + 1]))
+            i++;
+        else if (!strcmp(arg, "--show-paths"))
+            show_paths = true;
         else if (!strcmp(arg, "--replay") && i + 1 < argc) {
             if (!replay_open(&h.replay, argv[++i]))
                 return 1;
@@ -672,7 +677,11 @@ int main(int argc, char **argv)
     }
     if (argc - i > 1)
         goto invalid;
-    int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", saves, &given);
+    if (show_paths) {
+        user_dirs_show();
+        return 0;
+    }
+    int result = run(&h, i < argc ? argv[i] : "local/World Rally Fever", &given);
     guest_destroy(&h.guest);
     if (h.guest.capture)
         capture_destroy(h.guest.capture);
